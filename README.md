@@ -58,6 +58,8 @@ El límite de frecuencia en memoria sirve como protección básica por instancia
 4. En Supabase, comprueba que la tabla `song_requests` está en la publicación Realtime y que RLS sigue activado.
 5. Comparte el QR PNG/SVG generado en el panel o imprime el enlace `/e/<slug>`.
 
+Para Netlify, [`netlify.toml`](./netlify.toml) excluye del secrets scan solo `NEXT_PUBLIC_SUPABASE_URL` y `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, porque ambas son públicas y se incluyen intencionalmente en el cliente. `SUPABASE_SERVICE_ROLE_KEY` y `APP_SECRET` siguen bajo escaneo y no deben añadirse a la lista de exclusión.
+
 ## Prueba de concurrencia manual
 
 1. En una ventana abre `/dashboard`, crea el evento y deja el panel visible.
