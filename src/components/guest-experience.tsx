@@ -256,7 +256,7 @@ export function GuestExperience({ slug }: { slug: string }) {
             </div>
             <label className="relative block">
               <Search size={17} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted" />
-              <input value={query} onChange={(eventInput) => setQuery(eventInput.target.value)} placeholder="Busca una canción o artista..." className="input-field h-12 pl-10 pr-10" aria-label="Buscar canciones" />
+              <input value={query} onChange={(eventInput) => setQuery(eventInput.target.value)} placeholder="Busca una canción o artista..." className="input-field input-search h-12" aria-label="Buscar canciones" />
               {searching && query.trim().length >= 2 && <LoaderCircle size={16} className="absolute right-3.5 top-1/2 -translate-y-1/2 animate-spin text-violet" />}
               {query && !(searching && query.trim().length >= 2) && <button type="button" onClick={() => setQuery("")} aria-label="Limpiar búsqueda" className="absolute right-3.5 top-1/2 -translate-y-1/2 text-muted"><X size={16} /></button>}
             </label>
