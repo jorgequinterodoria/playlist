@@ -1,0 +1,351 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import Image from "next/image";
+import { ArrowLeft, ArrowUp, Check, ChevronRight, CircleHelp, Headphones, LoaderCircle, Music2, Search, Send, Sparkles, X } from "lucide-react";
+import { Brand } from "@/components/brand";
+import { RequestStatusPill } from "@/components/request-status";
+import { getDeviceId, rememberVote, useVotedRequestIds } from "@/lib/client/device";
+import { getSupabaseBrowserClient } from "@/lib/supabase/browser";
+import type { EventRecord, EventResponse, SongRequest } from "@/lib/types";
+
+type Track = { id: number; title: string; artist: string; album: string; artwork: string };
+
+function orderRequests(items: SongRequest[]) {
+  const active = items.filter((item) => item.status !== "rejected");
+  return active.sort((a, b) => {
+    const activeA = a.status === "played" ? 1 : 0;
+    const activeB = b.status === "played" ? 1 : 0;
+    return activeA - activeB || b.vote_count - a.vote_count || b.created_at.localeCompare(a.created_at);
+  });
+}
+
+export function GuestExperience({ slug }: { slug: string }) {
+  const [event, setEvent] = useState<EventRecord | null>(null);
+  const [requests, setRequests] = useState<SongRequest[]>([]);
+  const [deviceId] = useState(() => typeof window === "undefined" ? "" : getDeviceId());
+  const votedIds = useVotedRequestIds();
+  const [query, setQuery] = useState("");
+  const [tracks, setTracks] = useState<Track[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [title, setTitle] = useState("");
+  const [artist, setArtist] = useState("");
+  const [note, setNote] = useState("");
+  const [requester, setRequester] = useState("");
+  const [pin, setPin] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [sending, setSending] = useState(false);
+  const [votingId, setVotingId] = useState<string | null>(null);
+  const [error, setError] = useState("");
+  const [connected, setConnected] = useState(false);
+  const [onlineCount, setOnlineCount] = useState(0);
+  const [showManual, setShowManual] = useState(false);
+
+  const refresh = useCallback(async () => {
+    const response = await fetch(`/api/events/${encodeURIComponent(slug)}`, { cache: "no-store" });
+    const payload = (await response.json()) as EventResponse & { error?: string };
+    if (!response.ok) throw new Error(payload.error ?? "No se pudo cargar el evento.");
+    setEvent(payload.event);
+    setRequests(payload.requests);
+  }, [slug]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void refresh()
+        .catch((cause: unknown) => setError(cause instanceof Error ? cause.message : "No se pudo cargar el evento."))
+        .finally(() => setLoading(false));
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [refresh]);
+
+  useEffect(() => {
+    if (!event || !deviceId) return;
+    const supabase = getSupabaseBrowserClient();
+    const channel = supabase
+      .channel(`event:${event.id}`, { config: { presence: { key: deviceId } } })
+      .on("postgres_changes", {
+        event: "*",
+        schema: "public",
+        table: "song_requests",
+        filter: `event_id=eq.${event.id}`,
+      }, (payload) => {
+        if (payload.eventType === "DELETE") {
+          setRequests((current) => current.filter((item) => item.id !== (payload.old as { id: string }).id));
+          return;
+        }
+        const row = payload.new as SongRequest;
+        setRequests((current) => {
+          if (row.status === "rejected") return current.filter((item) => item.id !== row.id);
+          const exists = current.some((item) => item.id === row.id);
+          return exists ? current.map((item) => item.id === row.id ? row : item) : [row, ...current];
+        });
+      })
+      .on("postgres_changes", {
+        event: "UPDATE",
+        schema: "public",
+        table: "events",
+        filter: `id=eq.${event.id}`,
+      }, (payload) => {
+        const row = payload.new as Partial<EventRecord>;
+        if (typeof row.is_paused === "boolean") {
+          setEvent((current) => current ? { ...current, is_paused: row.is_paused! } : current);
+        }
+      })
+      .on("presence", { event: "sync" }, () => {
+        setOnlineCount(Object.keys(channel.presenceState()).length);
+      })
+      .subscribe((status) => {
+        setConnected(status === "SUBSCRIBED");
+        if (status === "SUBSCRIBED") {
+          void channel.track({ online_at: new Date().toISOString() });
+        }
+      });
+
+    return () => {
+      setConnected(false);
+      void supabase.removeChannel(channel);
+    };
+  }, [event, deviceId]);
+
+  useEffect(() => {
+    const term = query.trim();
+    if (term.length < 2) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      setSearching(true);
+      try {
+        const response = await fetch(`/api/search?q=${encodeURIComponent(term)}`, { signal: controller.signal });
+        const payload = (await response.json()) as { tracks?: Track[]; error?: string };
+        if (!response.ok) throw new Error(payload.error ?? "No se pudo buscar.");
+        setTracks(payload.tracks ?? []);
+      } catch (cause) {
+        if (!controller.signal.aborted) {
+          setError(cause instanceof Error ? cause.message : "No se pudo buscar.");
+        }
+      } finally {
+        if (!controller.signal.aborted) setSearching(false);
+      }
+    }, 250);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [query]);
+
+  const orderedRequests = useMemo(() => orderRequests(requests), [requests]);
+  const activeRequests = orderedRequests.filter((item) => item.status === "pending" || item.status === "approved" || item.status === "playing");
+
+  function chooseTrack(track: Track) {
+    setTitle(track.title);
+    setArtist(track.artist);
+    setQuery("");
+    setTracks([]);
+    setShowManual(true);
+    setError("");
+    window.setTimeout(() => document.getElementById("request-title")?.focus(), 0);
+  }
+
+  async function submitRequest(eventForm: React.FormEvent<HTMLFormElement>) {
+    eventForm.preventDefault();
+    if (!title.trim() || !deviceId || sending) return;
+    setSending(true);
+    setError("");
+    const temporaryId = `temp-${crypto.randomUUID()}`;
+    const optimistic: SongRequest = {
+      id: temporaryId,
+      event_id: event?.id ?? "",
+      title: title.trim(),
+      artist: artist.trim(),
+      note: note.trim(),
+      requester: requester.trim() || "Invitado",
+      status: event?.approval_mode ? "pending" : "approved",
+      vote_count: 0,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    };
+    setRequests((current) => [optimistic, ...current]);
+    try {
+      const response = await fetch(`/api/events/${encodeURIComponent(slug)}/requests`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: optimistic.title, artist: optimistic.artist, note: optimistic.note, requester: optimistic.requester, pin, deviceId }),
+      });
+      const payload = (await response.json()) as { request?: SongRequest; error?: string };
+      if (!response.ok || !payload.request) throw new Error(payload.error ?? "No se pudo enviar el pedido.");
+      setRequests((current) => {
+        const withoutTemporary = current.filter((item) => item.id !== temporaryId && item.id !== payload.request!.id);
+        return [payload.request!, ...withoutTemporary];
+      });
+      setTitle("");
+      setArtist("");
+      setNote("");
+      setPin("");
+      setQuery("");
+      setTracks([]);
+      setShowManual(false);
+    } catch (cause) {
+      setRequests((current) => current.filter((item) => item.id !== temporaryId));
+      setError(cause instanceof Error ? cause.message : "No se pudo enviar el pedido.");
+    } finally {
+      setSending(false);
+    }
+  }
+
+  async function vote(songRequest: SongRequest) {
+    if (votedIds.has(songRequest.id) || votingId || songRequest.id.startsWith("temp-")) return;
+    setVotingId(songRequest.id);
+    setError("");
+    setRequests((current) => current.map((item) => item.id === songRequest.id ? { ...item, vote_count: item.vote_count + 1 } : item));
+    try {
+      const response = await fetch(`/api/events/${encodeURIComponent(slug)}/requests/${songRequest.id}/vote`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ deviceId }),
+      });
+      const payload = (await response.json()) as { error?: string };
+      if (!response.ok) throw new Error(payload.error ?? "No se pudo guardar el voto.");
+      rememberVote(songRequest.id);
+    } catch (cause) {
+      setRequests((current) => current.map((item) => item.id === songRequest.id ? { ...item, vote_count: Math.max(0, item.vote_count - 1) } : item));
+      setError(cause instanceof Error ? cause.message : "No se pudo guardar el voto.");
+    } finally {
+      setVotingId(null);
+    }
+  }
+
+  if (loading) {
+    return <main className="grid min-h-screen place-items-center bg-cloud"><LoaderCircle className="animate-spin text-violet" /></main>;
+  }
+  if (!event) {
+    return <main className="grid min-h-screen place-items-center bg-cloud px-6 text-center"><div><span className="grid size-14 place-items-center rounded-2xl bg-white text-violet shadow-card"><CircleHelp /></span><h1 className="mt-5 text-2xl font-semibold">No encontramos este evento</h1><p className="mt-2 text-sm text-muted">{error}</p><Link href="/" className="button-primary mt-6">Volver al inicio</Link></div></main>;
+  }
+
+  return (
+    <main className="min-h-screen bg-cloud pb-10">
+      <header className="sticky top-0 z-30 border-b border-line/70 bg-cloud/90 px-4 py-3 backdrop-blur-xl">
+        <div className="mx-auto flex max-w-2xl items-center justify-between">
+          <Link href="/" aria-label="Volver" className="grid size-9 place-items-center rounded-xl text-muted hover:bg-white"><ArrowLeft size={18} /></Link>
+          <Brand />
+          <span className="flex items-center gap-1.5 rounded-full bg-white px-2.5 py-1 text-[10px] font-medium text-muted"><span className={`live-dot ${connected ? "" : "opacity-40"}`} /> {connected ? "En vivo" : "Conectando"}</span>
+        </div>
+      </header>
+      <div className="mx-auto max-w-2xl px-4">
+        <section className="relative mt-5 overflow-hidden rounded-[1.75rem] bg-ink px-5 py-6 text-white shadow-card sm:px-7">
+          <div className="absolute -right-14 -top-20 size-48 rounded-full bg-violet/40 blur-3xl" />
+          <div className="absolute -bottom-16 right-16 size-40 rounded-full bg-lime/25 blur-3xl" />
+          <div className="relative">
+            <p className="text-[10px] font-semibold uppercase tracking-[.2em] text-lime">ESTÁS EN LA LISTA</p>
+            <h1 className="mt-2 max-w-md text-2xl font-semibold leading-tight tracking-tight sm:text-3xl">{event.name}</h1>
+            <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-white/65">
+              <span className="flex items-center gap-1.5"><span className={`live-dot ${connected ? "" : "opacity-40"}`} /> {onlineCount > 0 ? `${onlineCount} conectados` : "Pide una canción"}</span>
+              <span className="text-white/30">·</span><span>{activeRequests.length} en la cola</span>
+            </div>
+          </div>
+        </section>
+
+        {event.is_paused ? (
+          <div className="mt-5 flex items-center gap-3 rounded-2xl border border-[#f2ddb5] bg-[#fff8e9] p-4 text-sm text-[#835d23]">
+            <Headphones size={18} /><p>El anfitrión pausó los pedidos por un momento. La lista sigue en vivo.</p>
+          </div>
+        ) : (
+          <section className="mt-5 rounded-3xl border border-line bg-white p-4 shadow-card sm:p-5">
+            <div className="mb-3 flex items-center justify-between">
+              <div><p className="eyebrow">PIDE TU CANCIÓN</p><h2 className="mt-1 text-lg font-semibold">¿Qué te gustaría escuchar?</h2></div>
+              <span className="grid size-9 place-items-center rounded-xl bg-violet/10 text-violet"><Music2 size={18} /></span>
+            </div>
+            <label className="relative block">
+              <Search size={17} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted" />
+              <input value={query} onChange={(eventInput) => setQuery(eventInput.target.value)} placeholder="Busca una canción o artista..." className="input-field h-12 pl-10 pr-10" aria-label="Buscar canciones" />
+              {searching && query.trim().length >= 2 && <LoaderCircle size={16} className="absolute right-3.5 top-1/2 -translate-y-1/2 animate-spin text-violet" />}
+              {query && !(searching && query.trim().length >= 2) && <button type="button" onClick={() => setQuery("")} aria-label="Limpiar búsqueda" className="absolute right-3.5 top-1/2 -translate-y-1/2 text-muted"><X size={16} /></button>}
+            </label>
+            {query.trim().length >= 2 && tracks.length > 0 && (
+              <div className="mt-2 overflow-hidden rounded-2xl border border-line bg-white">
+                {tracks.map((track) => (
+                  <button key={track.id} onClick={() => chooseTrack(track)} className="flex w-full items-center gap-3 border-b border-line/70 px-3 py-2.5 text-left last:border-0 hover:bg-cloud">
+                    {track.artwork ? <Image src={track.artwork} alt="" width={40} height={40} unoptimized className="size-10 rounded-xl object-cover" /> : <span className="grid size-10 place-items-center rounded-xl bg-violet/10 text-violet"><Music2 size={17} /></span>}
+                    <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium">{track.title}</span><span className="mt-0.5 block truncate text-xs text-muted">{track.artist}{track.album ? ` · ${track.album}` : ""}</span></span>
+                    <ChevronRight size={17} className="text-muted" />
+                  </button>
+                ))}
+              </div>
+            )}
+            <button type="button" onClick={() => setShowManual((current) => !current)} className="mt-3 flex items-center gap-1.5 text-xs font-medium text-violet hover:text-ink">
+              <Sparkles size={14} /> {showManual ? "Cerrar formulario" : "Escribir canción manualmente"} <ChevronRight size={13} className={showManual ? "rotate-90" : ""} />
+            </button>
+            {showManual && (
+              <form onSubmit={submitRequest} className="mt-4 space-y-3 border-t border-line pt-4">
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <label className="field-label">Canción *
+                    <input id="request-title" required maxLength={120} value={title} onChange={(eventInput) => setTitle(eventInput.target.value)} placeholder="Título de la canción" className="input-field mt-1.5" />
+                  </label>
+                  <label className="field-label">Artista
+                    <input maxLength={120} value={artist} onChange={(eventInput) => setArtist(eventInput.target.value)} placeholder="Nombre del artista" className="input-field mt-1.5" />
+                  </label>
+                </div>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <label className="field-label">Tu nombre <span className="font-normal text-muted">(opcional)</span>
+                    <input maxLength={40} value={requester} onChange={(eventInput) => setRequester(eventInput.target.value)} placeholder="¿Quién la pide?" className="input-field mt-1.5" />
+                  </label>
+                  {event.pin_required && <label className="field-label">PIN del evento *
+                    <input required minLength={4} maxLength={12} value={pin} onChange={(eventInput) => setPin(eventInput.target.value)} placeholder="PIN de acceso" className="input-field mt-1.5" />
+                  </label>}
+                </div>
+                <label className="field-label block">Nota para el DJ <span className="font-normal text-muted">(opcional)</span>
+                  <input maxLength={240} value={note} onChange={(eventInput) => setNote(eventInput.target.value)} placeholder="Una dedicatoria o mensaje..." className="input-field mt-1.5" />
+                </label>
+                <button disabled={sending || !title.trim()} className="button-primary w-full py-3">{sending ? <LoaderCircle size={16} className="animate-spin" /> : <Send size={16} />} {sending ? "Enviando..." : "Enviar pedido"}</button>
+              </form>
+            )}
+            {!showManual && <p className="mt-3 text-center text-[11px] text-muted">Máximo {event.request_limit} pedidos por persona</p>}
+          </section>
+        )}
+
+        {error && <div role="alert" className="mt-4 flex items-start justify-between gap-3 rounded-2xl border border-[#f0caca] bg-[#fff3f1] px-4 py-3 text-sm text-[#a14337]">{error}<button onClick={() => setError("")} aria-label="Cerrar error"><X size={16} /></button></div>}
+
+        <section className="mt-7">
+          <div className="mb-3 flex items-end justify-between px-1">
+            <div><p className="eyebrow">LA COLA EN VIVO</p><h2 className="mt-1 text-xl font-semibold">Lo que viene</h2></div>
+            <span className="text-xs text-muted">{activeRequests.length} {activeRequests.length === 1 ? "pedido" : "pedidos"}</span>
+          </div>
+          {orderedRequests.length === 0 ? (
+            <div className="rounded-3xl border border-dashed border-line bg-white/70 px-5 py-10 text-center">
+              <span className="mx-auto grid size-12 place-items-center rounded-2xl bg-violet/10 text-violet"><Music2 size={20} /></span>
+              <p className="mt-3 font-medium">La pista está esperando</p><p className="mt-1 text-sm text-muted">¡Sé el primero en pedir una canción!</p>
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              {orderedRequests.map((item, index) => {
+                const isVoted = votedIds.has(item.id);
+                return (
+                  <article key={item.id} className={`flex items-center gap-3 rounded-2xl border bg-white p-3 shadow-sm sm:gap-4 sm:p-4 ${item.status === "playing" ? "border-violet/30 ring-1 ring-violet/10" : "border-line/80"}`}>
+                    <span className={`grid size-10 shrink-0 place-items-center rounded-xl text-xs font-semibold ${item.status === "playing" ? "bg-violet text-white" : index % 3 === 0 ? "bg-[#f5dfc2]" : index % 3 === 1 ? "bg-[#dcd9ff]" : "bg-[#e2edc8]"}`}>
+                      {item.status === "playing" ? <Headphones size={17} /> : String(index + 1).padStart(2, "0")}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2"><p className="truncate text-sm font-semibold">{item.title}</p>{item.status === "playing" && <RequestStatusPill status={item.status} />}</div>
+                      <p className="mt-0.5 truncate text-xs text-muted">{item.artist || "Artista desconocido"} <span className="px-1 text-line">·</span> {item.requester}</p>
+                      {item.note && <p className="mt-1 truncate text-[11px] italic text-muted">“{item.note}”</p>}
+                      {item.status !== "playing" && <div className="mt-1.5"><RequestStatusPill status={item.status} /></div>}
+                    </div>
+                    <button
+                      onClick={() => void vote(item)}
+                      disabled={isVoted || votingId === item.id || item.status === "played"}
+                      aria-label={isVoted ? "Ya votaste" : `Votar por ${item.title}`}
+                      className={`flex min-w-12 flex-col items-center justify-center rounded-xl px-2 py-1.5 transition ${isVoted ? "bg-violet/10 text-violet" : "bg-cloud text-muted hover:bg-violet/10 hover:text-violet disabled:opacity-40"}`}
+                    >
+                      {isVoted ? <Check size={16} /> : <ArrowUp size={17} />}
+                      <span className="mt-0.5 text-[10px] font-semibold">{item.vote_count}</span>
+                    </button>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </section>
+        <footer className="flex items-center justify-center gap-2 py-8 text-[11px] text-muted"><Brand /> <span className="text-line">·</span> Hecho para bailar.</footer>
+      </div>
+    </main>
+  );
+}

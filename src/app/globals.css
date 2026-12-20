@@ -1,26 +1,112 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
-}
-
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
+  --color-ink: #20212b;
+  --color-violet: #705bc8;
+  --color-lime: #d7ed85;
+  --color-cloud: #f5f5f1;
+  --color-line: #e7e7e1;
+  --color-muted: #85858d;
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
+  --shadow-card: 0 18px 50px -35px rgb(34 35 45 / 24%);
+  --shadow-phone: 0 35px 100px -42px rgb(45 40 77 / 35%);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+:root {
+  color-scheme: light;
+  background: #f5f5f1;
 }
+
+* { box-sizing: border-box; }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background: #f5f5f1;
+  color: #20212b;
+  font-family: var(--font-geist-sans), Arial, Helvetica, sans-serif;
 }
+
+button, input, select { font: inherit; }
+button { cursor: pointer; }
+button:disabled { cursor: not-allowed; }
+
+.landing-grid {
+  background-color: #f7f7f3;
+  background-image: radial-gradient(#deded7 0.75px, transparent 0.75px);
+  background-size: 23px 23px;
+}
+
+.button-primary, .button-dark, .button-subtle, .button-quiet, .button-on-dark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border-radius: 12px;
+  font-weight: 600;
+  transition: background-color 150ms ease, color 150ms ease, transform 150ms ease;
+}
+
+.button-primary {
+  background: #705bc8;
+  color: white;
+  padding: 10px 15px;
+  font-size: 12px;
+}
+.button-primary:hover { background: #5d49b4; transform: translateY(-1px); }
+.button-primary:disabled { opacity: .55; transform: none; }
+.button-dark { background: #20212b; color: white; padding: 10px 14px; font-size: 12px; }
+.button-dark:hover { background: #383948; }
+.button-subtle { border: 1px solid #e7e7e1; background: white; color: #555560; padding: 9px 11px; font-size: 11px; }
+.button-subtle:hover { border-color: #d7d4e8; background: #faf9ff; color: #705bc8; }
+.button-quiet { color: #777780; padding: 8px 10px; font-size: 11px; }
+.button-quiet:hover { background: rgb(255 255 255 / 70%); color: #20212b; }
+.button-on-dark { border: 1px solid rgb(255 255 255 / 18%); background: rgb(255 255 255 / 9%); color: white; padding: 8px 11px; font-size: 10px; }
+.button-on-dark:hover { background: rgb(255 255 255 / 16%); }
+
+.input-field {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid #e7e7e1;
+  border-radius: 12px;
+  background: white;
+  padding: 10px 12px;
+  color: #20212b;
+  font-size: 13px;
+  outline: none;
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+.input-field::placeholder { color: #a4a4ab; }
+.input-field:focus { border-color: #9584db; box-shadow: 0 0 0 3px rgb(112 91 200 / 10%); }
+
+.field-label { color: #464650; font-size: 11px; font-weight: 600; }
+.eyebrow { color: #92929a; font-size: 9px; font-weight: 700; letter-spacing: .16em; }
+.live-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: #a8d65e;
+  box-shadow: 0 0 0 3px rgb(168 214 94 / 16%);
+}
+.avatar-dot {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  place-items: center;
+  border: 2px solid #f7f7f3;
+  border-radius: 50%;
+  color: #34343b;
+  font-size: 10px;
+  font-weight: 700;
+}
+.action-icon { display: grid; width: 31px; height: 31px; flex: 0 0 auto; place-items: center; border-radius: 10px; transition: background-color 150ms ease; }
+.status-pill { display: inline-flex; align-items: center; border-radius: 999px; padding: 3px 7px; font-size: 9px; font-weight: 600; line-height: 1.2; white-space: nowrap; }
+.status-pending { background: #f9edd4; color: #8d6720; }
+.status-approved { background: #e8f1d9; color: #58742f; }
+.status-playing { background: #e7e2ff; color: #5d49b4; }
+.status-played { background: #eff0ed; color: #74756f; }
+.status-rejected { background: #ffebe8; color: #ad5144; }
+.hide-scrollbar { scrollbar-width: none; }
+.hide-scrollbar::-webkit-scrollbar { display: none; }
+

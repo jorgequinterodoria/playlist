@@ -1,36 +1,76 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# RequestLive
 
-## Getting Started
+Aplicación para pedir canciones durante eventos: Next.js App Router, TypeScript, Tailwind CSS, Supabase Realtime y búsqueda en iTunes Search.
 
-First, run the development server:
+## Desarrollo local
+
+1. Crea un proyecto en [Supabase](https://supabase.com/), abre **SQL Editor** y ejecuta el contenido completo de [`schema.sql`](./schema.sql).
+2. En **Project Settings → API** copia la Project URL, la publishable key y la service_role key.
+3. Copia `.env.example` a `.env.local` y completa las variables. `APP_SECRET` debe ser un secreto aleatorio de al menos 32 caracteres. No expongas `SUPABASE_SERVICE_ROLE_KEY` ni `APP_SECRET` en variables `NEXT_PUBLIC_*`.
+4. Ejecuta:
+
+   ```bash
+   npm install
+   npm run dev
+   ```
+
+5. Abre `http://localhost:3000/dashboard`, crea un evento y guarda la llave privada de anfitrión. La app la conserva en `sessionStorage` durante la sesión actual; para recuperar el panel, usa **Ya tengo uno** y la llave guardada.
+
+## Realtime de Supabase
+
+El SQL agrega `public.song_requests` a `supabase_realtime` con:
+
+```sql
+ALTER PUBLICATION supabase_realtime ADD TABLE song_requests;
+```
+
+Si tu proyecto ya tenía esa tabla publicada, el último comando puede avisar que ya existe; en ese caso, omítelo. También puedes verificar/activar la tabla desde **Database → Publications → supabase_realtime** en el Dashboard de Supabase, habilitando `song_requests`. Las políticas RLS dejan lectura pública solo de pedidos visibles de eventos públicos; las escrituras las hacen los Route Handlers con la service role key, después de validar límites y llave de anfitrión.
+
+El navegador crea un canal por evento y suscribe `INSERT`, `UPDATE` y `DELETE` de `song_requests` con filtro por `event_id`; también escucha `UPDATE` en `events` para reflejar pausas en vivo. El cleanup de cada efecto llama a `removeChannel`, de modo que React Strict Mode no deja listeners activos duplicados. El mismo canal usa Presence para estimar invitados conectados. El SQL publica ambas tablas; si alguna ya estaba publicada, omite su correspondiente `ALTER PUBLICATION`.
+
+## Rutas y estructura
+
+```text
+src/
+  app/
+    api/events/                 creación y lectura del evento
+    api/events/[slug]/          lectura pública, cola, votos y gestión
+    api/search/                 proxy de iTunes Search
+    dashboard/                  panel del anfitrión/DJ
+    e/[slug]/                   experiencia móvil del invitado
+  components/                   dashboard, QR, estados y vista invitado
+  lib/
+    client/                     id de dispositivo y votos locales
+    server/                     hashes, autorización y rate limit
+    supabase/                   cliente público y cliente server-side
+schema.sql                      esquema, constraints, índices, RLS y triggers
+```
+
+La service role key solo se usa en servidor. Los hashes de PIN/anfitrión y los identificadores seudónimos de dispositivo se guardan en tablas privadas sin políticas de lectura pública. El cliente de navegador y el helper de servidor usan `@supabase/ssr`; `src/proxy.ts` renueva sesiones en navegación de páginas (Next.js 16 denomina `proxy` al punto de entrada que antes se llamaba `middleware`). La búsqueda usa el endpoint del servidor para evitar CORS y no necesita una API key.
+
+El límite de frecuencia en memoria sirve como protección básica por instancia. Para despliegues con varias instancias/serverless, añade un rate limiter compartido (por ejemplo Redis) para límites por IP; los topes de pedidos por dispositivo y los votos únicos también se validan en Postgres.
+
+## Despliegue
+
+1. Sube el repositorio a GitHub e impórtalo en Vercel (framework Next.js detectado automáticamente).
+2. Añade las mismas variables de `.env.example` en **Project Settings → Environment Variables** para Preview y Production. Usa `NEXT_PUBLIC_APP_URL` con el dominio HTTPS de producción.
+3. Ejecuta `npm run build` localmente o deja que Vercel construya y despliegue.
+4. En Supabase, comprueba que la tabla `song_requests` está en la publicación Realtime y que RLS sigue activado.
+5. Comparte el QR PNG/SVG generado en el panel o imprime el enlace `/e/<slug>`.
+
+## Prueba de concurrencia manual
+
+1. En una ventana abre `/dashboard`, crea el evento y deja el panel visible.
+2. En una segunda pestaña o ventana privada abre el enlace del evento `/e/<slug>`. Busca una canción o usa el formulario manual y envía el pedido.
+3. Comprueba que aparece en el panel y en el feed del invitado sin recargar; apruébalo y verifica el nuevo estado en ambas pantallas.
+4. Vota una vez en la segunda pestaña. El contador debe aumentar optimistamente y reconciliarse con el cambio Realtime; vuelve a pulsar para confirmar que no acepta un segundo voto del mismo dispositivo.
+5. Abre una tercera pestaña como otro invitado, manda otro pedido y observa cómo se reordena la cola. Prueba también “Sonando”, pausar/reanudar, rechazar y limpiar historial.
+6. Para una prueba real de concurrencia, abre dos sesiones de invitado independientes antes de enviar el mismo título/artista: la restricción única parcial de Postgres debe aceptar solo una solicitud activa.
+
+## Comandos
 
 ```bash
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm run lint
+npm run build
 ```
-
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
-
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
-
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
-
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
