@@ -91,6 +91,12 @@ button:disabled { cursor: not-allowed; }
   background: #a8d65e;
   box-shadow: 0 0 0 3px rgb(168 214 94 / 16%);
 }
+.guest-event-hero {
+  background:
+    radial-gradient(ellipse at 90% 15%, rgb(112 91 200 / 40%), transparent 55%),
+    radial-gradient(ellipse at 74% 100%, rgb(215 237 133 / 14%), transparent 44%),
+    #20212b;
+}
 .avatar-dot {
   display: grid;
   width: 28px;

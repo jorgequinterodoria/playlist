@@ -231,12 +231,10 @@ export function GuestExperience({ slug }: { slug: string }) {
         </div>
       </header>
       <div className="mx-auto max-w-2xl px-4">
-        <section className="relative mt-5 overflow-hidden rounded-[1.75rem] bg-ink px-5 py-6 text-white shadow-card sm:px-7">
-          <div className="absolute -right-14 -top-20 size-48 rounded-full bg-violet/40 blur-3xl" />
-          <div className="absolute -bottom-16 right-16 size-40 rounded-full bg-lime/25 blur-3xl" />
-          <div className="relative">
+        <section className="guest-event-hero mt-5 overflow-hidden rounded-[1.75rem] px-5 py-6 text-white shadow-card sm:px-7">
+          <div>
             <p className="text-[10px] font-semibold uppercase tracking-[.2em] text-lime">ESTÁS EN LA LISTA</p>
-            <h1 className="mt-2 max-w-md text-2xl font-semibold leading-tight tracking-tight sm:text-3xl">{event.name}</h1>
+            <h1 className="mt-2 max-w-md break-words text-2xl font-semibold leading-tight tracking-tight sm:text-3xl">{event.name}</h1>
             <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-white/65">
               <span className="flex items-center gap-1.5"><span className={`live-dot ${connected ? "" : "opacity-40"}`} /> {onlineCount > 0 ? `${onlineCount} conectados` : "Pide una canción"}</span>
               <span className="text-white/30">·</span><span>{activeRequests.length} en la cola</span>
@@ -344,7 +342,7 @@ export function GuestExperience({ slug }: { slug: string }) {
             </div>
           )}
         </section>
-        <footer className="flex items-center justify-center gap-2 py-8 text-[11px] text-muted"><Brand /> <span className="text-line">·</span> Hecho para bailar.</footer>
+        <footer className="flex items-center justify-center gap-2 py-8 text-[11px] text-muted"><Brand /><span>By Jorge Quintero</span> <span className="text-line">·</span> Hecho para bailar.</footer>
       </div>
     </main>
   );
