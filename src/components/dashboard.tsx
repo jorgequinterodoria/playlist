@@ -503,7 +503,7 @@ export function Dashboard({ userEmail }: { userEmail: string }) {
   return (
     <main className="min-h-screen bg-cloud">
       <header className="sticky top-0 z-30 border-b border-line/80 bg-white/90 backdrop-blur-xl">
-        <div className="mx-auto flex max-w-[1440px] items-center justify-between px-4 py-3 sm:px-6 lg:px-8">
+        <div className="mx-auto flex max-w-360 items-center justify-between px-4 py-3 sm:px-6 lg:px-8">
           <div className="flex items-center gap-3"><Link href="/" aria-label="Inicio"><Brand /></Link><span className="hidden h-6 w-px bg-line sm:block" /><span className="hidden text-xs text-muted sm:block">Panel del anfitrión</span></div>
           <div className="flex items-center gap-2">
             <span className="hidden max-w-40 truncate text-xs text-muted lg:block">{userEmail}</span>
@@ -656,7 +656,7 @@ export function Dashboard({ userEmail }: { userEmail: string }) {
             <div className="rounded-2xl bg-[#e9e5ff] p-4 text-xs text-[#53458c]"><div className="flex items-center gap-2 font-semibold"><Sparkles size={15} /> Pista en vivo</div><p className="mt-1.5 leading-5">Alguien que escanee tu QR podrá pedir y votar. La cola se actualiza al instante en todas las pantallas.</p></div>
           </aside>
         </div>
-        <footer className="flex items-center justify-between py-6 text-[10px] text-muted"><Brand /><span>RequestLive · Panel del anfitrión</span></footer>
+        <footer className="flex items-center justify-between py-6 text-[10px] text-muted"><Brand /><span>By Jorge Quintero</span><span>RequestLive · Panel del anfitrión</span></footer>
       </div>
     </main>
   );

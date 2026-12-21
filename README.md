@@ -14,8 +14,8 @@ Aplicación para pedir canciones durante eventos: Next.js App Router, TypeScript
    npm run dev
    ```
 
-5. Habilita **Email** en **Authentication → Providers** de Supabase y permite `http://localhost:3000/auth/callback` en **Authentication → URL Configuration → Redirect URLs** (agrega la URL equivalente de producción).
-6. Abre `http://localhost:3000/dashboard` o `http://localhost:3000/login` para registrarte o iniciar sesión. Si la confirmación de correo está habilitada, confirma tu dirección antes de entrar.
+5. Habilita **Email** en **Authentication → Providers** de Supabase. El registro del DJ crea la cuenta confirmada desde el servidor y luego inicia sesión automáticamente, sin requerir confirmación por correo. Como no se verifica la propiedad del email, el usuario puede registrarse con una dirección a la que no tiene acceso.
+6. Abre `http://localhost:3000/dashboard` o `http://localhost:3000/login` para registrarte o iniciar sesión.
 7. Crea eventos después de iniciar sesión. Se guardarán vinculados a tu usuario y aparecerán en **Mis eventos** al volver a entrar. La llave privada de anfitrión sigue disponible como acceso alternativo para eventos antiguos o recuperación.
 8. En **Perfil**, guarda tu nombre artístico y tus enlaces de Instagram/Facebook. En cada evento, **Afiche PNG** descarga la plantilla con el QR del evento y solo los datos de perfil que hayas completado; **QR SVG** descarga el código sin el afiche.
 
@@ -40,13 +40,14 @@ public/
   request-poster-template.png   plantilla para descargar el afiche con QR
 src/
   app/
+    api/auth/signup/           creación de cuentas confirmadas para el acceso directo
     api/events/                 creación y lectura del evento
     api/profile/                lectura y actualización del perfil del DJ
     api/events/[slug]/          lectura pública, cola, votos y gestión
     api/search/                 proxy de iTunes Search
     dashboard/                  panel autenticado del anfitrión/DJ
     login/                      registro e inicio de sesión por email y contraseña
-    auth/callback/              confirmación de email de Supabase
+    auth/callback/              callback de autenticación de Supabase
     e/[slug]/                   experiencia móvil del invitado
   components/                   dashboard, QR, estados y vista invitado
   lib/

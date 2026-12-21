@@ -6,7 +6,7 @@ export function Brand({ light = false }: { light?: boolean }) {
       <span className="grid size-8 place-items-center rounded-xl bg-lime text-ink">
         <Disc3 size={19} strokeWidth={2.2} />
       </span>
-      <span>request<span className="text-violet">live</span></span>
+      <span>Request<span className="text-violet">Live</span></span>
     </span>
   );
 }
