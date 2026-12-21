@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { EventRecord, SongRequest } from "@/lib/types";
-import { isEventHost, requestHostKey } from "@/lib/server/security";
+import { isEventManager } from "@/lib/server/event-access";
 
 export async function GET(request: Request, { params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;
@@ -18,7 +18,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ slug
   }
   if (!event) return NextResponse.json({ error: "No encontramos este evento." }, { status: 404 });
 
-  const isHost = await isEventHost(slug, requestHostKey(request));
+  const isHost = await isEventManager(slug, request);
   let requestsQuery = admin
     .from("song_requests")
     .select("id, event_id, title, artist, note, requester, status, vote_count, created_at, updated_at")

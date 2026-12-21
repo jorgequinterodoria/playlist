@@ -10,7 +10,20 @@ create table if not exists public.events (
   is_paused boolean not null default false,
   is_public boolean not null default true,
   pin_required boolean not null default false,
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default now(),
+  owner_id uuid references auth.users(id) on delete set null
+);
+
+alter table public.events
+  add column if not exists owner_id uuid references auth.users(id) on delete set null;
+create index if not exists events_owner_id_idx on public.events (owner_id);
+
+create table if not exists public.dj_profiles (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  artist_name text check (char_length(artist_name) <= 60),
+  instagram text check (char_length(instagram) <= 120),
+  facebook text check (char_length(facebook) <= 120),
+  updated_at timestamptz not null default now()
 );
 
 create table if not exists public.event_secrets (
@@ -61,6 +74,58 @@ create index if not exists request_private_device_idx
   on public.request_private (device_hash);
 create index if not exists request_votes_request_idx
   on public.request_votes (request_id);
+
+create or replace function public.update_event_settings(
+  p_event_id uuid,
+  p_name text,
+  p_starts_at timestamptz,
+  p_request_limit integer,
+  p_approval_mode boolean,
+  p_pin_required boolean,
+  p_pin_hash text
+)
+returns void
+language plpgsql
+set search_path = public, pg_temp
+as $$
+declare
+  stored_pin_hash text;
+begin
+  select pin_hash into stored_pin_hash
+    from public.event_secrets
+    where event_id = p_event_id
+    for update;
+  if not found then
+    raise exception using errcode = 'P0002', message = 'EVENT_SECRET_MISSING';
+  end if;
+  if p_pin_required and coalesce(p_pin_hash, stored_pin_hash) is null then
+    raise exception using errcode = 'P0001', message = 'PIN_REQUIRED';
+  end if;
+
+  update public.events
+    set name = p_name,
+        starts_at = p_starts_at,
+        request_limit = p_request_limit,
+        approval_mode = p_approval_mode,
+        pin_required = p_pin_required
+    where id = p_event_id;
+  if not found then
+    raise exception using errcode = 'P0002', message = 'EVENT_NOT_FOUND';
+  end if;
+
+  update public.event_secrets
+    set pin_hash = case
+      when p_pin_required then coalesce(p_pin_hash, pin_hash)
+      else null
+    end
+    where event_id = p_event_id;
+end;
+$$;
+
+revoke all on function public.update_event_settings(uuid, text, timestamptz, integer, boolean, boolean, text)
+  from public, anon, authenticated;
+grant execute on function public.update_event_settings(uuid, text, timestamptz, integer, boolean, boolean, text)
+  to service_role;
 
 create or replace function public.submit_song_request(
   p_event_id uuid,
@@ -138,6 +203,7 @@ after insert or delete on public.request_votes
 for each row execute function public.sync_request_vote_count();
 
 alter table public.events enable row level security;
+alter table public.dj_profiles enable row level security;
 alter table public.event_secrets enable row level security;
 alter table public.song_requests enable row level security;
 alter table public.request_private enable row level security;
@@ -146,6 +212,17 @@ alter table public.request_votes enable row level security;
 drop policy if exists "Public can read public event details" on public.events;
 create policy "Public can read public event details"
   on public.events for select to anon, authenticated using (is_public = true);
+
+drop policy if exists "Owners can read their events" on public.events;
+create policy "Owners can read their events"
+  on public.events for select to authenticated using (auth.uid() = owner_id);
+
+revoke all on public.dj_profiles from anon, authenticated;
+drop policy if exists "DJs can manage their own profiles" on public.dj_profiles;
+create policy "DJs can manage their own profiles"
+  on public.dj_profiles for all to authenticated
+  using (auth.uid() = user_id)
+  with check (auth.uid() = user_id);
 
 drop policy if exists "Guests can read visible requests" on public.song_requests;
 create policy "Guests can read visible requests"

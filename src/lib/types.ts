@@ -35,3 +35,9 @@ export type EventResponse = {
   event: EventRecord;
   requests: SongRequest[];
 };
+
+export type DjProfile = {
+  artistName: string;
+  instagram: string;
+  facebook: string;
+};

@@ -14,7 +14,12 @@ Aplicación para pedir canciones durante eventos: Next.js App Router, TypeScript
    npm run dev
    ```
 
-5. Abre `http://localhost:3000/dashboard`, crea un evento y guarda la llave privada de anfitrión. La app la conserva en `sessionStorage` durante la sesión actual; para recuperar el panel, usa **Ya tengo uno** y la llave guardada.
+5. Habilita **Email** en **Authentication → Providers** de Supabase y permite `http://localhost:3000/auth/callback` en **Authentication → URL Configuration → Redirect URLs** (agrega la URL equivalente de producción).
+6. Abre `http://localhost:3000/dashboard` o `http://localhost:3000/login` para registrarte o iniciar sesión. Si la confirmación de correo está habilitada, confirma tu dirección antes de entrar.
+7. Crea eventos después de iniciar sesión. Se guardarán vinculados a tu usuario y aparecerán en **Mis eventos** al volver a entrar. La llave privada de anfitrión sigue disponible como acceso alternativo para eventos antiguos o recuperación.
+8. En **Perfil**, guarda tu nombre artístico y tus enlaces de Instagram/Facebook. En cada evento, **Afiche PNG** descarga la plantilla con el QR del evento y solo los datos de perfil que hayas completado; **QR SVG** descarga el código sin el afiche.
+
+Si ya tenías una base de datos configurada, vuelve a ejecutar `schema.sql` para crear la tabla de perfiles del DJ y la función segura que permite actualizar los ajustes de eventos existentes.
 
 ## Realtime de Supabase
 
@@ -31,19 +36,24 @@ El navegador crea un canal por evento y suscribe `INSERT`, `UPDATE` y `DELETE` d
 ## Rutas y estructura
 
 ```text
+public/
+  request-poster-template.png   plantilla para descargar el afiche con QR
 src/
   app/
     api/events/                 creación y lectura del evento
+    api/profile/                lectura y actualización del perfil del DJ
     api/events/[slug]/          lectura pública, cola, votos y gestión
     api/search/                 proxy de iTunes Search
-    dashboard/                  panel del anfitrión/DJ
+    dashboard/                  panel autenticado del anfitrión/DJ
+    login/                      registro e inicio de sesión por email y contraseña
+    auth/callback/              confirmación de email de Supabase
     e/[slug]/                   experiencia móvil del invitado
   components/                   dashboard, QR, estados y vista invitado
   lib/
     client/                     id de dispositivo y votos locales
     server/                     hashes, autorización y rate limit
     supabase/                   cliente público y cliente server-side
-schema.sql                      esquema, constraints, índices, RLS y triggers
+schema.sql                      esquema, propiedad de eventos, RLS y triggers
 ```
 
 La service role key solo se usa en servidor. Los hashes de PIN/anfitrión y los identificadores seudónimos de dispositivo se guardan en tablas privadas sin políticas de lectura pública. El cliente de navegador y el helper de servidor usan `@supabase/ssr`; `src/proxy.ts` renueva sesiones en navegación de páginas (Next.js 16 denomina `proxy` al punto de entrada que antes se llamaba `middleware`). La búsqueda usa el endpoint del servidor para evitar CORS y no necesita una API key.

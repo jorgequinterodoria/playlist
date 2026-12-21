@@ -1,13 +1,13 @@
 import { NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { isEventHost, requestHostKey } from "@/lib/server/security";
+import { isEventManager } from "@/lib/server/event-access";
 import type { RequestStatus } from "@/lib/types";
 
 const statuses: RequestStatus[] = ["pending", "approved", "playing", "played", "rejected"];
 
 export async function PATCH(request: Request, { params }: { params: Promise<{ slug: string; requestId: string }> }) {
   const { slug, requestId } = await params;
-  if (!(await isEventHost(slug, requestHostKey(request)))) {
+  if (!(await isEventManager(slug, request))) {
     return NextResponse.json({ error: "Acceso de anfitrión no válido." }, { status: 401 });
   }
   const body: unknown = await request.json().catch(() => null);
@@ -34,7 +34,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ sl
 
 export async function DELETE(request: Request, { params }: { params: Promise<{ slug: string; requestId: string }> }) {
   const { slug, requestId } = await params;
-  if (!(await isEventHost(slug, requestHostKey(request)))) {
+  if (!(await isEventManager(slug, request))) {
     return NextResponse.json({ error: "Acceso de anfitrión no válido." }, { status: 401 });
   }
   const admin = createAdminClient();

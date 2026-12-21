@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   ArrowDownWideNarrow, ArrowLeft, ArrowUpRight, Check, CheckCheck, CircleHelp, Clock3,
   Copy, Disc3, Headphones, LoaderCircle, LockKeyhole, LogIn, Music2, Pause, Play,
@@ -9,14 +10,39 @@ import {
 } from "lucide-react";
 import { Brand } from "@/components/brand";
 import { QrCard } from "@/components/qr-card";
+import { DjProfileEditor } from "@/components/dj-profile-editor";
 import { RequestStatusPill } from "@/components/request-status";
 import { getDeviceId } from "@/lib/client/device";
 import { getSupabaseBrowserClient } from "@/lib/supabase/browser";
-import type { EventRecord, EventResponse, RequestStatus, SongRequest } from "@/lib/types";
+import type { DjProfile, EventRecord, EventResponse, RequestStatus, SongRequest } from "@/lib/types";
 
 type DashboardPayload = EventResponse & { hostKey?: string; error?: string };
+type EventSettingsForm = {
+  name: string;
+  startsAt: string;
+  requestLimit: string;
+  approvalMode: boolean;
+  pinRequired: boolean;
+  pin: string;
+};
 const HOST_SLUG_KEY = "requestlive-host-slug";
 const HOST_TOKEN_KEY = "requestlive-host-key";
+const EMPTY_PROFILE: DjProfile = { artistName: "", instagram: "", facebook: "" };
+
+function settingsFormFor(event: EventRecord): EventSettingsForm {
+  const startsAt = event.starts_at ? new Date(event.starts_at) : null;
+  const localStartsAt = startsAt
+    ? new Date(startsAt.getTime() - startsAt.getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
+    : "";
+  return {
+    name: event.name,
+    startsAt: localStartsAt,
+    requestLimit: String(event.request_limit),
+    approvalMode: event.approval_mode,
+    pinRequired: event.pin_required,
+    pin: "",
+  };
+}
 
 function sortedQueue(items: SongRequest[]) {
   return [...items].sort((a, b) => {
@@ -25,12 +51,21 @@ function sortedQueue(items: SongRequest[]) {
   });
 }
 
-export function Dashboard() {
+export function Dashboard({ userEmail }: { userEmail: string }) {
+  const router = useRouter();
   const [event, setEvent] = useState<EventRecord | null>(null);
+  const [myEvents, setMyEvents] = useState<EventRecord[]>([]);
+  const [profile, setProfile] = useState<DjProfile>(EMPTY_PROFILE);
   const [requests, setRequests] = useState<SongRequest[]>([]);
   const [hostKey, setHostKey] = useState("");
-  const [screen, setScreen] = useState<"create" | "access">("create");
+  const [screen, setScreen] = useState<"create" | "access" | "events" | "profile">("events");
   const [loading, setLoading] = useState(false);
+  const [loadingEvents, setLoadingEvents] = useState(true);
+  const [loadingProfile, setLoadingProfile] = useState(true);
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [profileSaved, setProfileSaved] = useState(false);
+  const [editingSettings, setEditingSettings] = useState(false);
+  const [savingSettings, setSavingSettings] = useState(false);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
@@ -39,6 +74,14 @@ export function Dashboard() {
   const [connected, setConnected] = useState(false);
   const [showNewHostKey, setShowNewHostKey] = useState(false);
   const [form, setForm] = useState({ name: "", slug: "", startsAt: "", pin: "", requestLimit: "3", approvalMode: true });
+  const [settingsForm, setSettingsForm] = useState<EventSettingsForm>({
+    name: "",
+    startsAt: "",
+    requestLimit: "3",
+    approvalMode: true,
+    pinRequired: false,
+    pin: "",
+  });
 
   const authorizedFetch = useCallback(async (url: string, init: RequestInit = {}) => {
     return fetch(url, {
@@ -59,6 +102,8 @@ export function Dashboard() {
       const payload = (await response.json()) as DashboardPayload;
       if (!response.ok) throw new Error(payload.error ?? "No se pudo abrir el evento.");
       setEvent(payload.event);
+      setSettingsForm(settingsFormFor(payload.event));
+      setEditingSettings(false);
       setRequests(payload.requests);
       setHostKey(key);
       setScreen("create");
@@ -72,14 +117,107 @@ export function Dashboard() {
     }
   }, []);
 
+  const loadMyEvents = useCallback(async () => {
+    setLoadingEvents(true);
+    try {
+      const response = await fetch("/api/events", { cache: "no-store" });
+      const payload = (await response.json()) as { events?: EventRecord[]; error?: string };
+      if (!response.ok) throw new Error(payload.error ?? "No se pudieron cargar tus eventos.");
+      setMyEvents(payload.events ?? []);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "No se pudieron cargar tus eventos.");
+    } finally {
+      setLoadingEvents(false);
+    }
+  }, []);
+
+  const loadProfile = useCallback(async () => {
+    try {
+      const response = await fetch("/api/profile", { cache: "no-store" });
+      const payload = (await response.json()) as { profile?: DjProfile; error?: string };
+      if (!response.ok || !payload.profile) throw new Error(payload.error ?? "No se pudo cargar tu perfil.");
+      setProfile(payload.profile);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "No se pudo cargar tu perfil.");
+    } finally {
+      setLoadingProfile(false);
+    }
+  }, []);
+
+  async function saveProfile() {
+    setSavingProfile(true);
+    setProfileSaved(false);
+    setError("");
+    try {
+      const response = await fetch("/api/profile", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(profile),
+      });
+      const payload = (await response.json()) as { profile?: DjProfile; error?: string };
+      if (!response.ok || !payload.profile) throw new Error(payload.error ?? "No se pudo guardar tu perfil.");
+      setProfile(payload.profile);
+      setProfileSaved(true);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "No se pudo guardar tu perfil.");
+    } finally {
+      setSavingProfile(false);
+    }
+  }
+
+  async function saveEventSettings(eventForm: React.FormEvent<HTMLFormElement>) {
+    eventForm.preventDefault();
+    if (!event) return;
+    setSavingSettings(true);
+    setError("");
+    try {
+      const startsAt = settingsForm.startsAt ? new Date(settingsForm.startsAt) : null;
+      if (startsAt && Number.isNaN(startsAt.getTime())) {
+        throw new Error("La fecha del evento no es válida.");
+      }
+      const response = await authorizedFetch(`/api/events/${encodeURIComponent(event.slug)}/manage`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "update-settings",
+          name: settingsForm.name,
+          startsAt: startsAt?.toISOString() ?? null,
+          requestLimit: Number(settingsForm.requestLimit),
+          approvalMode: settingsForm.approvalMode,
+          pinRequired: settingsForm.pinRequired,
+          pin: settingsForm.pin,
+        }),
+      });
+      const payload = (await response.json()) as { event?: EventRecord; error?: string };
+      const updatedEvent = payload.event;
+      if (!response.ok || !updatedEvent) {
+        throw new Error(payload.error ?? "No se pudieron guardar los ajustes.");
+      }
+      setEvent(updatedEvent);
+      setMyEvents((current) => current.map((item) => item.id === updatedEvent.id ? updatedEvent : item));
+      setSettingsForm(settingsFormFor(updatedEvent));
+      setEditingSettings(false);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "No se pudieron guardar los ajustes.");
+    } finally {
+      setSavingSettings(false);
+    }
+  }
+
   useEffect(() => {
+    const eventsTimer = window.setTimeout(() => void loadMyEvents(), 0);
+    const profileTimer = window.setTimeout(() => void loadProfile(), 0);
     const slug = window.sessionStorage.getItem(HOST_SLUG_KEY);
     const key = window.sessionStorage.getItem(HOST_TOKEN_KEY);
     const timer = window.setTimeout(() => {
       if (slug && key) void loadEvent(slug, key);
     }, 0);
-    return () => window.clearTimeout(timer);
-  }, [loadEvent]);
+    return () => {
+      window.clearTimeout(eventsTimer);
+      window.clearTimeout(profileTimer);
+      window.clearTimeout(timer);
+    };
+  }, [loadEvent, loadMyEvents, loadProfile]);
 
   useEffect(() => {
     if (!event) return;
@@ -109,8 +247,9 @@ export function Dashboard() {
         filter: `id=eq.${event.id}`,
       }, (payload) => {
         const row = payload.new as Partial<EventRecord>;
-        if (typeof row.is_paused === "boolean") {
-          setEvent((current) => current ? { ...current, is_paused: row.is_paused! } : current);
+        setEvent((current) => current ? { ...current, ...row } : current);
+        if (row.id) {
+          setMyEvents((current) => current.map((item) => item.id === row.id ? { ...item, ...row } : item));
         }
       })
       .on("presence", { event: "sync" }, () => {
@@ -161,6 +300,7 @@ export function Dashboard() {
         throw new Error(payload.error ?? "No se pudo crear el evento.");
       }
       await loadEvent(payload.event.slug, payload.hostKey);
+      setMyEvents((current) => [payload.event, ...current.filter((item) => item.id !== payload.event!.id)]);
       setShowNewHostKey(true);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "No se pudo crear el evento.");
@@ -255,6 +395,16 @@ export function Dashboard() {
     setEvent(null);
     setRequests([]);
     setHostKey("");
+    setScreen("events");
+  }
+
+  async function signOutAccount() {
+    const { error: signOutError } = await getSupabaseBrowserClient().auth.signOut();
+    if (signOutError) {
+      setError(signOutError.message);
+      return;
+    }
+    router.replace("/login");
   }
 
   if (loading) {
@@ -265,7 +415,7 @@ export function Dashboard() {
     return (
       <main className="min-h-screen bg-cloud px-4 py-6 sm:px-6 sm:py-10">
         <div className="mx-auto max-w-5xl">
-          <nav className="flex items-center justify-between"><Link href="/"><Brand /></Link><Link href="/" className="button-quiet"><ArrowLeft size={16} /> Inicio</Link></nav>
+          <nav className="flex items-center justify-between"><Link href="/"><Brand /></Link><div className="flex items-center gap-2"><span className="hidden text-xs text-muted sm:inline">{userEmail}</span><button onClick={() => void signOutAccount()} className="button-quiet"><LockKeyhole size={15} /> Cerrar sesión</button></div></nav>
           <div className="mx-auto mt-10 grid max-w-4xl gap-6 md:grid-cols-[1.05fr_.95fr] md:items-center md:gap-12">
             <section>
               <span className="inline-flex items-center gap-2 rounded-full bg-lime/50 px-3 py-1.5 text-xs font-medium text-ink"><Radio size={14} /> Tu evento, tu ritmo</span>
@@ -275,10 +425,20 @@ export function Dashboard() {
             </section>
             <section className="rounded-3xl border border-line bg-white p-5 shadow-card sm:p-7">
               <div className="mb-5 flex gap-2 rounded-xl bg-cloud p-1">
-                <button onClick={() => { setScreen("create"); setError(""); }} className={`flex-1 rounded-lg px-3 py-2 text-sm font-medium ${screen === "create" ? "bg-white text-ink shadow-sm" : "text-muted"}`}>Crear evento</button>
-                <button onClick={() => { setScreen("access"); setError(""); }} className={`flex-1 rounded-lg px-3 py-2 text-sm font-medium ${screen === "access" ? "bg-white text-ink shadow-sm" : "text-muted"}`}>Ya tengo uno</button>
+                <button onClick={() => { setScreen("events"); setError(""); }} className={`flex-1 rounded-lg px-2 py-2 text-xs font-medium sm:text-sm ${screen === "events" ? "bg-white text-ink shadow-sm" : "text-muted"}`}>Mis eventos</button>
+                <button onClick={() => { setScreen("create"); setError(""); }} className={`flex-1 rounded-lg px-2 py-2 text-xs font-medium sm:text-sm ${screen === "create" ? "bg-white text-ink shadow-sm" : "text-muted"}`}>Crear evento</button>
+                <button onClick={() => { setScreen("profile"); setError(""); }} className={`flex-1 rounded-lg px-2 py-2 text-xs font-medium sm:text-sm ${screen === "profile" ? "bg-white text-ink shadow-sm" : "text-muted"}`}>Perfil</button>
+                <button onClick={() => { setScreen("access"); setError(""); }} className={`flex-1 rounded-lg px-2 py-2 text-xs font-medium sm:text-sm ${screen === "access" ? "bg-white text-ink shadow-sm" : "text-muted"}`}>Con llave</button>
               </div>
-              {screen === "create" ? (
+              {error && <p role="alert" className="mb-4 rounded-xl bg-[#fff3f1] px-3 py-2 text-xs text-[#a14337]">{error}</p>}
+              {screen === "events" ? (
+                <div>
+                  <div className="flex items-center justify-between gap-3"><div><p className="text-lg font-semibold">Tus eventos</p><p className="mt-1 text-xs text-muted">Solo tú puedes administrar los eventos de esta cuenta.</p></div><button onClick={() => setScreen("create")} className="button-primary shrink-0"><Sparkles size={14} /> Crear</button></div>
+                  {loadingEvents ? <div className="grid min-h-32 place-items-center"><LoaderCircle size={20} className="animate-spin text-violet" /></div> : myEvents.length ? (
+                    <div className="mt-4 space-y-2">{myEvents.map((item) => <button key={item.id} onClick={() => void loadEvent(item.slug, "")} className="flex w-full items-center justify-between gap-3 rounded-xl border border-line px-3.5 py-3 text-left transition hover:border-violet/40 hover:bg-violet/[.03]"><span className="min-w-0"><span className="block truncate text-sm font-semibold">{item.name}</span><span className="mt-1 block truncate text-xs text-muted">/e/{item.slug}</span></span><ArrowUpRight size={16} className="shrink-0 text-violet" /></button>)}</div>
+                  ) : <div className="mt-4 rounded-xl bg-cloud px-4 py-6 text-center"><p className="text-sm font-medium">Aún no tienes eventos</p><p className="mt-1 text-xs text-muted">Crea uno y quedará guardado en tu cuenta.</p></div>}
+                </div>
+              ) : screen === "create" ? (
                 <form onSubmit={createEvent} className="space-y-3.5">
                   <label className="field-label block">Nombre del evento *
                     <input required minLength={2} maxLength={100} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Ej. Boda de Ana y Luis" className="input-field mt-1.5" />
@@ -306,10 +466,18 @@ export function Dashboard() {
                     <input type="checkbox" checked={form.approvalMode} onChange={(e) => setForm({ ...form, approvalMode: e.target.checked })} className="mt-0.5 accent-[#6c59c5]" />
                     <span><span className="block text-xs font-semibold">Aprobar pedidos manualmente</span><span className="mt-0.5 block text-[11px] leading-4 text-muted">Si lo desactivas, entran directo a la cola.</span></span>
                   </label>
-                  {error && <p role="alert" className="rounded-xl bg-[#fff3f1] px-3 py-2 text-xs text-[#a14337]">{error}</p>}
                   <button disabled={creating} className="button-primary w-full py-3">{creating ? <LoaderCircle size={16} className="animate-spin" /> : <Sparkles size={16} />} {creating ? "Creando..." : "Crear mi evento"}</button>
-                  <p className="text-center text-[10px] text-muted">Al crear recibes una llave privada. Guárdala para volver al panel.</p>
+                  <p className="text-center text-[10px] text-muted">El evento quedará asociado a tu cuenta. También recibirás una llave de acceso alternativa.</p>
                 </form>
+              ) : screen === "profile" ? (
+                <DjProfileEditor
+                  profile={profile}
+                  loading={loadingProfile}
+                  saving={savingProfile}
+                  saved={profileSaved}
+                  onChange={(nextProfile) => { setProfile(nextProfile); setProfileSaved(false); }}
+                  onSave={() => void saveProfile()}
+                />
               ) : (
                 <form onSubmit={(e) => { e.preventDefault(); void loadEvent((e.currentTarget.elements.namedItem("slug") as HTMLInputElement).value.trim(), (e.currentTarget.elements.namedItem("key") as HTMLInputElement).value.trim()); }} className="space-y-3.5">
                   <div><p className="text-lg font-semibold">Recupera tu panel</p><p className="mt-1 text-xs text-muted">Usa el enlace y la llave privada que se mostraron al crear el evento.</p></div>
@@ -319,7 +487,6 @@ export function Dashboard() {
                   <label className="field-label block">Llave de anfitrión
                     <input name="key" required type="password" autoComplete="off" placeholder="Pega tu llave privada" className="input-field mt-1.5" />
                   </label>
-                  {error && <p role="alert" className="rounded-xl bg-[#fff3f1] px-3 py-2 text-xs text-[#a14337]">{error}</p>}
                   <button className="button-primary w-full py-3"><LogIn size={16} /> Abrir mi evento</button>
                 </form>
               )}
@@ -339,9 +506,11 @@ export function Dashboard() {
         <div className="mx-auto flex max-w-[1440px] items-center justify-between px-4 py-3 sm:px-6 lg:px-8">
           <div className="flex items-center gap-3"><Link href="/" aria-label="Inicio"><Brand /></Link><span className="hidden h-6 w-px bg-line sm:block" /><span className="hidden text-xs text-muted sm:block">Panel del anfitrión</span></div>
           <div className="flex items-center gap-2">
+            <span className="hidden max-w-40 truncate text-xs text-muted lg:block">{userEmail}</span>
             <span className="flex items-center gap-1.5 rounded-full bg-lime/30 px-2.5 py-1.5 text-[10px] font-medium text-ink sm:px-3 sm:text-xs"><span className={`live-dot ${connected ? "" : "opacity-40"}`} /> {connected ? "En vivo" : "Conectando"}</span>
             <button onClick={() => void copyGuestLink()} className="button-subtle hidden sm:flex"><Copy size={15} /> Copiar enlace</button>
-            <button onClick={signOut} className="button-quiet px-2.5 text-xs" title="Salir del evento"><LockKeyhole size={15} /><span className="hidden sm:inline">Salir</span></button>
+            <button onClick={signOut} className="button-quiet px-2.5 text-xs" title="Volver a mis eventos"><ArrowLeft size={15} /><span className="hidden sm:inline">Mis eventos</span></button>
+            <button onClick={() => void signOutAccount()} className="button-quiet px-2.5 text-xs" title="Cerrar sesión"><LockKeyhole size={15} /><span className="hidden sm:inline">Salir</span></button>
           </div>
         </div>
       </header>
@@ -391,7 +560,7 @@ export function Dashboard() {
                 </div>
                 <label className="relative mt-4 block">
                   <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
-                  <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Buscar canción, artista o persona..." className="input-field h-10 pl-9" />
+                  <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Buscar canción, artista o persona..." className="input-field input-icon-field h-10" />
                 </label>
                 <div className="hide-scrollbar mt-3 flex gap-1.5 overflow-x-auto pb-0.5">
                   {activeFilters.map((filter) => (
@@ -426,16 +595,63 @@ export function Dashboard() {
             </section>
           </div>
           <aside className="space-y-5">
-            <QrCard url={eventUrl} />
+            <QrCard url={eventUrl} profile={profile} profileLoading={loadingProfile} />
+            <section className="rounded-3xl border border-line bg-white p-5 shadow-card">
+              <DjProfileEditor
+                profile={profile}
+                loading={loadingProfile}
+                saving={savingProfile}
+                saved={profileSaved}
+                onChange={(nextProfile) => { setProfile(nextProfile); setProfileSaved(false); }}
+                onSave={() => void saveProfile()}
+              />
+            </section>
             <section className="rounded-3xl border border-line bg-white p-5 shadow-card">
               <div className="mb-3 flex items-center justify-between"><div><p className="eyebrow">AJUSTES</p><h2 className="mt-1 font-semibold">Tu evento</h2></div><Settings2 size={17} className="text-muted" /></div>
-              <div className="divide-y divide-line">
-                <div className="flex items-center justify-between py-3 text-xs"><span className="text-muted">Modo de pedidos</span><span className="font-medium">{event.approval_mode ? "Con aprobación" : "Cola directa"}</span></div>
-                <div className="flex items-center justify-between py-3 text-xs"><span className="text-muted">Límite por persona</span><span className="font-medium">{event.request_limit} canciones</span></div>
-                <div className="flex items-center justify-between py-3 text-xs"><span className="text-muted">Protección PIN</span><span className="flex items-center gap-1 font-medium">{event.pin_required ? <><LockKeyhole size={13} /> Activada</> : "Desactivada"}</span></div>
-                <div className="flex items-center justify-between py-3 text-xs"><span className="text-muted">Estado de pedidos</span><button onClick={() => void togglePause()} className={`rounded-full px-2.5 py-1 text-[10px] font-medium ${event.is_paused ? "bg-[#fff0ee] text-[#a14337]" : "bg-[#e7f2d5] text-[#486321]"}`}>{event.is_paused ? "En pausa" : "Abiertos"}</button></div>
-              </div>
-              <p className="mt-2 flex items-start gap-2 rounded-xl bg-cloud p-3 text-[10px] leading-4 text-muted"><CircleHelp size={13} className="mt-0.5 shrink-0" /> Para editar el PIN o la fecha, crea un evento nuevo. Los pedidos seguirán aquí hasta que limpies el historial.</p>
+              {editingSettings ? (
+                <form onSubmit={saveEventSettings} className="space-y-3">
+                  <label className="field-label block">Nombre del evento
+                    <input required minLength={2} maxLength={100} value={settingsForm.name} onChange={(e) => setSettingsForm({ ...settingsForm, name: e.target.value })} className="input-field mt-1.5" />
+                  </label>
+                  <label className="field-label block">Fecha y hora <span className="font-normal text-muted">(opcional)</span>
+                    <input type="datetime-local" value={settingsForm.startsAt} onChange={(e) => setSettingsForm({ ...settingsForm, startsAt: e.target.value })} className="input-field mt-1.5" />
+                  </label>
+                  <label className="field-label block">Límite por persona
+                    <input type="number" required min={1} max={20} step={1} value={settingsForm.requestLimit} onChange={(e) => setSettingsForm({ ...settingsForm, requestLimit: e.target.value })} className="input-field mt-1.5" />
+                  </label>
+                  <label className="field-label block">Modo de pedidos
+                    <select value={settingsForm.approvalMode ? "approval" : "direct"} onChange={(e) => setSettingsForm({ ...settingsForm, approvalMode: e.target.value === "approval" })} className="input-field mt-1.5">
+                      <option value="approval">Con aprobación</option>
+                      <option value="direct">Cola directa</option>
+                    </select>
+                  </label>
+                  <label className="flex cursor-pointer items-start gap-3 rounded-xl bg-cloud px-3.5 py-3">
+                    <input type="checkbox" checked={settingsForm.pinRequired} onChange={(e) => setSettingsForm({ ...settingsForm, pinRequired: e.target.checked })} className="mt-0.5 accent-[#6c59c5]" />
+                    <span><span className="block text-xs font-semibold">Proteger el evento con PIN</span><span className="mt-0.5 block text-[11px] leading-4 text-muted">Al desactivarlo, los invitados ya no necesitarán PIN.</span></span>
+                  </label>
+                  {settingsForm.pinRequired && (
+                    <label className="field-label block">PIN nuevo <span className="font-normal text-muted">{event.pin_required ? "(opcional)" : ""}</span>
+                      <input type="password" autoComplete="new-password" minLength={4} maxLength={12} required={!event.pin_required} value={settingsForm.pin} onChange={(e) => setSettingsForm({ ...settingsForm, pin: e.target.value })} placeholder={event.pin_required ? "En blanco para conservarlo" : "Entre 4 y 12 caracteres"} className="input-field mt-1.5" />
+                    </label>
+                  )}
+                  <p className="flex items-start gap-2 rounded-xl bg-cloud p-3 text-[10px] leading-4 text-muted"><CircleHelp size={13} className="mt-0.5 shrink-0" /> El enlace corto y el QR no cambian. Los ajustes se guardan sin borrar los pedidos existentes.</p>
+                  <div className="flex gap-2">
+                    <button type="button" onClick={() => { setSettingsForm(settingsFormFor(event)); setEditingSettings(false); setError(""); }} className="button-subtle flex-1">Cancelar</button>
+                    <button disabled={savingSettings} className="button-primary flex-1">{savingSettings ? <LoaderCircle size={15} className="animate-spin" /> : <Check size={15} />}{savingSettings ? "Guardando..." : "Guardar"}</button>
+                  </div>
+                </form>
+              ) : (
+                <>
+                  <div className="divide-y divide-line">
+                    <div className="flex items-center justify-between py-3 text-xs"><span className="text-muted">Modo de pedidos</span><span className="font-medium">{event.approval_mode ? "Con aprobación" : "Cola directa"}</span></div>
+                    <div className="flex items-center justify-between py-3 text-xs"><span className="text-muted">Límite por persona</span><span className="font-medium">{event.request_limit} canciones</span></div>
+                    <div className="flex items-center justify-between py-3 text-xs"><span className="text-muted">Fecha del evento</span><span className="font-medium">{event.starts_at ? new Date(event.starts_at).toLocaleString("es", { dateStyle: "medium", timeStyle: "short" }) : "Sin fecha"}</span></div>
+                    <div className="flex items-center justify-between py-3 text-xs"><span className="text-muted">Protección PIN</span><span className="flex items-center gap-1 font-medium">{event.pin_required ? <><LockKeyhole size={13} /> Activada</> : "Desactivada"}</span></div>
+                  </div>
+                  <button onClick={() => { setSettingsForm(settingsFormFor(event)); setEditingSettings(true); setError(""); }} className="button-subtle mt-3 w-full"><Settings2 size={14} /> Editar ajustes</button>
+                </>
+              )}
+              <div className="mt-3 flex items-center justify-between border-t border-line pt-3 text-xs"><span className="text-muted">Estado de pedidos</span><button onClick={() => void togglePause()} className={`rounded-full px-2.5 py-1 text-[10px] font-medium ${event.is_paused ? "bg-[#fff0ee] text-[#a14337]" : "bg-[#e7f2d5] text-[#486321]"}`}>{event.is_paused ? "En pausa" : "Abiertos"}</button></div>
             </section>
             <div className="rounded-2xl bg-[#e9e5ff] p-4 text-xs text-[#53458c]"><div className="flex items-center gap-2 font-semibold"><Sparkles size={15} /> Pista en vivo</div><p className="mt-1.5 leading-5">Alguien que escanee tu QR podrá pedir y votar. La cola se actualiza al instante en todas las pantallas.</p></div>
           </aside>
