@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { clientIp } from "@/lib/server/security";
 import { enforceRateLimit } from "@/lib/server/rate-limit";
 import { attachDeviceCookie, resolveDevice } from "@/lib/server/device";
+import { logServerError, logServerWarn } from "@/lib/server/logger";
 
 export async function GET(request: Request) {
   const identity = resolveDevice(request);
@@ -27,7 +28,7 @@ export async function GET(request: Request) {
   try {
     const response = await fetch(url, { next: { revalidate: 60 } });
     if (!response.ok) {
-      console.error("iTunes search failed with status:", response.status);
+      logServerWarn("search.itunes", "iTunes search failed", { status: response.status });
       return reply({ error: "La búsqueda de canciones no está disponible." }, { status: 502 });
     }
     const payload = (await response.json()) as {
@@ -50,7 +51,7 @@ export async function GET(request: Request) {
     }));
     return reply({ tracks });
   } catch (error) {
-    console.error("iTunes search request failed:", error);
+    logServerError("search.itunes", "iTunes search request failed", error);
     return reply({ error: "No se pudo conectar con la búsqueda." }, { status: 502 });
   }
 }

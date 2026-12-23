@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/server/event-access";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { enforceRateLimit } from "@/lib/server/rate-limit";
+import { logServerError } from "@/lib/server/logger";
 
 const emptyProfile = { artistName: "", instagram: "", facebook: "" };
 
@@ -16,7 +17,7 @@ export async function GET() {
     .eq("user_id", user.id)
     .maybeSingle();
   if (error) {
-    console.error("Could not load DJ profile:", error.message);
+    logServerError("profile.load", "Could not load DJ profile", error, { userId: user.id });
     return NextResponse.json({ error: "No se pudo cargar tu perfil." }, { status: 500 });
   }
 
@@ -67,7 +68,7 @@ export async function PUT(request: Request) {
     .select("artist_name, instagram, facebook")
     .single();
   if (error) {
-    console.error("Could not save DJ profile:", error.message);
+    logServerError("profile.save", "Could not save DJ profile", error, { userId: user.id });
     return NextResponse.json({ error: "No se pudo guardar tu perfil." }, { status: 500 });
   }
 

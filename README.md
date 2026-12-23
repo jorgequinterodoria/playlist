@@ -19,7 +19,7 @@ Aplicación para pedir canciones durante eventos: Next.js App Router, TypeScript
 7. Crea eventos después de iniciar sesión. Se guardarán vinculados a tu usuario y aparecerán en **Mis eventos** al volver a entrar. La llave privada de anfitrión sigue disponible como acceso alternativo para eventos antiguos o recuperación.
 8. En **Perfil**, guarda tu nombre artístico y tus enlaces de Instagram/Facebook. En cada evento, **Afiche PNG** descarga la plantilla con el QR del evento y solo los datos de perfil que hayas completado; **QR SVG** descarga el código sin el afiche.
 
-Si ya tenías una base de datos configurada, vuelve a ejecutar `schema.sql` para crear la tabla de perfiles del DJ, la tabla `rate_limits` del limitador compartido, la función transaccional `create_event`, las funciones de rate limit y las políticas RLS actualizadas (los invitados solo leen pedidos aprobados/sonando/reproducidos y el propietario lee todos los de sus eventos). El script es idempotente.
+Si ya tenías una base de datos configurada, vuelve a ejecutar `schema.sql` para crear la tabla de perfiles del DJ, la tabla `rate_limits` del limitador compartido, la función transaccional `create_event`, las funciones de rate limit, el trigger atómico de votos (`vote_count + 1` / `- 1`), los índices parciales de cola activa e historial y las políticas RLS actualizadas (los invitados solo leen pedidos aprobados/sonando/reproducidos y el propietario lee todos los de sus eventos). El script es idempotente y también endurece las funciones con `search_path` fijo y revoca su ejecución pública cuando son triggers.
 
 ## Realtime de Supabase
 
@@ -47,16 +47,25 @@ src/
     dashboard/                  panel autenticado del anfitrión/DJ
     login/                      registro e inicio de sesión por email y contraseña
     auth/callback/              callback de verificación de Supabase Auth
-    e/[slug]/                   experiencia móvil del invitado
+    e/[slug]/                   experiencia móvil del invitado (SSR + metadata/OG)
+    error.tsx, not-found.tsx    boundaries y páginas de error
   components/                   dashboard, QR, estados y vista invitado
   lib/
-    client/                     id de dispositivo y votos locales
-    server/                     hashes, autorización, cookie de dispositivo y rate limit
+    client/                     id de dispositivo, votos locales y lectura JSON segura
+    server/                     hashes, autorización, datos de evento, logs y rate limit
     supabase/                   cliente público y cliente server-side
+tests/
+  unit/                         pruebas Vitest de helpers puros y seguridad
+  e2e/                          pruebas Playwright de páginas públicas
+.github/workflows/ci.yml        lint, typecheck, tests y build en CI
 schema.sql                      esquema, propiedad de eventos, RLS y triggers
 ```
 
-La service role key solo se usa en servidor. Los hashes de PIN/anfitrión y los identificadores seudónimos de dispositivo se guardan en tablas privadas sin políticas de lectura pública. El cliente de navegador y el helper de servidor usan `@supabase/ssr`; `src/proxy.ts` renueva sesiones en navegación de páginas (Next.js 16 denomina `proxy` al punto de entrada que antes se llamaba `middleware`). La búsqueda usa el endpoint del servidor para evitar CORS y no necesita una API key.
+La service role key solo se usa en servidor. Los hashes de PIN/anfitrión y los identificadores seudónimos de dispositivo se guardan en tablas privadas sin políticas de lectura pública. El cliente de navegador y el helper de servidor usan `@supabase/ssr`; `src/proxy.ts` renueva sesiones solo en `/dashboard`, `/login` y `/auth/*` (Next.js 16 denomina `proxy` al punto de entrada que antes se llamaba `middleware`). La búsqueda usa el endpoint del servidor para evitar CORS y no necesita una API key.
+
+La página `/e/<slug>` se renderiza en servidor con el evento y la cola inicial (sin spinner inicial ni fetch extra al montar) y genera metadata canónica, Open Graph/Twitter e imagen OG dinámica en `/e/<slug]/opengraph-image`. `NEXT_PUBLIC_APP_URL` se usa como `metadataBase` para las URLs absolutas. La API del evento separa siempre la cola activa del historial (los pedidos activos nunca quedan ocultos por el límite de 60) y pagina el historial del anfitrión con `historyBefore`; el panel muestra “Cargar pedidos anteriores”. Las peticiones de gestión reutilizan la misma consulta del evento y `getAuthenticatedUser` valida con `getUser()` una sola vez.
+
+Los errores de servidor se registran como JSON estructurado (`scope`, `message`, `error`, `timestamp` y campos seguros como `slug` o `requestId`) mediante `src/lib/server/logger.ts`, sin incluir tokens, PINs ni cuerpos de petición. Las rutas cliente leen respuestas con un helper que evita mostrar errores técnicos en inglés cuando un proxy devuelve HTML. Hay `error.tsx`, `global-error.tsx`, `not-found.tsx` y `loading.tsx`, además de foco visible, contraste mejorado, etiquetas ARIA en botones de icono, regiones `aria-live` y respeto por `prefers-reduced-motion`.
 
 Los invitados se identifican mediante una cookie `HttpOnly` firmada con HMAC (`rl_device`) emitida por el servidor; el `deviceId` del cliente ya no se confía para cuotas de pedidos, votos únicos ni rate limits. El limitador de frecuencia usa funciones atómicas en Postgres (`consume_rate_limit` / `check_rate_limit`) con claves hasheadas, por lo que funciona entre instancias serverless; si las funciones no están disponibles hace fallback al limitador en memoria. Los límites por IP usan `x-forwarded-for`/`x-real-ip`, así que despliega detrás de un proxy de confianza (Vercel/Netlify los establecen). La cabecera `next.config.ts` aplica CSP, HSTS, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy` y `X-Content-Type-Options`.
 
@@ -81,10 +90,23 @@ Para Netlify, [`netlify.toml`](./netlify.toml) excluye del secrets scan solo `NE
 5. Abre una tercera pestaña como otro invitado, manda otro pedido y observa cómo se reordena la cola. Prueba también “Sonando”, pausar/reanudar, rechazar y limpiar historial.
 6. Para una prueba real de concurrencia, abre dos sesiones de invitado independientes antes de enviar el mismo título/artista: la restricción única parcial de Postgres debe aceptar solo una solicitud activa.
 
+## Tests y CI
+
+```bash
+npm run typecheck
+npm run test          # Vitest: helpers de cola, formulario, auth, seguridad y dispositivos
+npm run test:e2e      # Playwright: portada, login y, opcionalmente, un evento real
+```
+
+Para probar un evento real con Playwright define `E2E_EVENT_SLUG=<slug>` (por ejemplo `E2E_EVENT_SLUG=boda-ana-luis npm run test:e2e`). La primera vez instala el navegador con `npx playwright install chromium`. El workflow `.github/workflows/ci.yml` ejecuta lint, typecheck, tests unitarios y build en cada push/PR a `main`, y Playwright en un job aparte con variables de entorno de prueba.
+
 ## Comandos
 
 ```bash
 npm run dev
 npm run lint
+npm run typecheck
+npm run test
+npm run test:e2e
 npm run build
 ```

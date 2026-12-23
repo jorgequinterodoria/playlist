@@ -76,6 +76,12 @@ create index if not exists request_votes_request_idx
   on public.request_votes (request_id);
 create index if not exists song_requests_event_created_idx
   on public.song_requests (event_id, created_at desc);
+create index if not exists song_requests_active_status_idx
+  on public.song_requests (event_id, status, vote_count desc, created_at desc)
+  where status in ('pending', 'approved', 'playing');
+create index if not exists song_requests_history_idx
+  on public.song_requests (event_id, created_at desc)
+  where status in ('played', 'rejected');
 
 create table if not exists public.rate_limits (
   bucket_key text primary key,
@@ -248,6 +254,7 @@ create or replace function public.submit_song_request(
 )
 returns public.song_requests
 language plpgsql
+set search_path = public, pg_temp
 as $$
 declare
   created_request public.song_requests;
@@ -281,12 +288,17 @@ grant execute on function public.submit_song_request(uuid, text, text, text, tex
   to service_role;
 
 create or replace function public.touch_song_request()
-returns trigger language plpgsql as $$
+returns trigger
+language plpgsql
+set search_path = public, pg_temp
+as $$
 begin
   new.updated_at = now();
   return new;
 end;
 $$;
+
+revoke all on function public.touch_song_request() from public, anon, authenticated;
 
 drop trigger if exists song_requests_touch_updated_at on public.song_requests;
 create trigger song_requests_touch_updated_at
@@ -294,17 +306,28 @@ before update on public.song_requests
 for each row execute function public.touch_song_request();
 
 create or replace function public.sync_request_vote_count()
-returns trigger language plpgsql as $$
-declare
-  target_request_id uuid;
+returns trigger
+language plpgsql
+set search_path = public, pg_temp
+as $$
 begin
-  target_request_id := coalesce(new.request_id, old.request_id);
-  update public.song_requests
-    set vote_count = (select count(*)::integer from public.request_votes where request_id = target_request_id)
-    where id = target_request_id;
-  return coalesce(new, old);
+  -- Increment/decrement in place so concurrent votes never overwrite each other.
+  if tg_op = 'INSERT' then
+    update public.song_requests
+      set vote_count = vote_count + 1
+      where id = new.request_id;
+    return new;
+  elsif tg_op = 'DELETE' then
+    update public.song_requests
+      set vote_count = greatest(0, vote_count - 1)
+      where id = old.request_id;
+    return old;
+  end if;
+  return null;
 end;
 $$;
+
+revoke all on function public.sync_request_vote_count() from public, anon, authenticated;
 
 drop trigger if exists request_votes_sync_count on public.request_votes;
 create trigger request_votes_sync_count

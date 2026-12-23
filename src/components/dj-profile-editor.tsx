@@ -21,7 +21,7 @@ export function DjProfileEditor({ profile, loading, saving, saved, onChange, onS
         <p className="mt-1 text-xs leading-5 text-muted">Añade tus datos para mostrarlos debajo del QR en el afiche. Los campos vacíos se omiten.</p>
       </div>
       {loading ? (
-        <div className="flex items-center gap-2 py-4 text-xs text-muted"><LoaderCircle size={15} className="animate-spin text-violet" /> Cargando perfil...</div>
+        <div role="status" className="flex items-center gap-2 py-4 text-xs text-muted"><LoaderCircle size={15} className="animate-spin text-violet" aria-hidden="true" /> Cargando perfil...</div>
       ) : (
         <form onSubmit={(event) => { event.preventDefault(); onSave(); }} className="space-y-3.5">
           <label className="field-label block">Nombre artístico

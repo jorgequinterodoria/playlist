@@ -28,15 +28,13 @@ export function verifySecret(value: string, expectedHash: string | null | undefi
   return actual.length === expected.length && timingSafeEqual(actual, expected);
 }
 
-export async function isEventHost(slug: string, hostKey: string | null) {
+export async function verifyEventHostKey(eventId: string, hostKey: string | null) {
   if (!hostKey) return false;
   const admin = createAdminClient();
-  const { data: event } = await admin.from("events").select("id").eq("slug", slug).maybeSingle();
-  if (!event) return false;
   const { data: secret } = await admin
     .from("event_secrets")
     .select("host_key_hash")
-    .eq("event_id", event.id)
+    .eq("event_id", eventId)
     .maybeSingle();
   if (!secret?.host_key_hash) return false;
   return verifySecret(hostKey, secret.host_key_hash);

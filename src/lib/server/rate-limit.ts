@@ -1,5 +1,6 @@
 import { createAdminClient } from "@/lib/supabase/admin";
 import { hashSecret } from "@/lib/server/security";
+import { logServerWarn } from "@/lib/server/logger";
 
 const fallbackBuckets = new Map<string, { count: number; resetAt: number }>();
 let warnedRpcFailure = false;
@@ -34,10 +35,9 @@ function fallbackCheck(key: string, limit: number) {
 function warnRpcFailure(error: { message?: string } | null) {
   if (warnedRpcFailure) return;
   warnedRpcFailure = true;
-  console.error(
-    "Rate limit RPC unavailable; using the in-memory fallback. Re-run schema.sql:",
-    error?.message ?? "unknown error",
-  );
+  logServerWarn("rate_limit.fallback", "Rate limit RPC unavailable; using the in-memory fallback. Re-run schema.sql.", {
+    error: error?.message ?? "unknown error",
+  });
 }
 
 async function callRateLimitRpc(

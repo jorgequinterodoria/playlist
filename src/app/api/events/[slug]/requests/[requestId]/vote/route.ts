@@ -3,6 +3,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { clientIp, hashDevice, isUuid } from "@/lib/server/security";
 import { enforceRateLimit } from "@/lib/server/rate-limit";
 import { attachDeviceCookie, resolveDevice } from "@/lib/server/device";
+import { logServerError } from "@/lib/server/logger";
 
 const VOTABLE_STATUSES = ["approved", "playing"];
 
@@ -47,7 +48,7 @@ export async function POST(
     return reply({ error: "Ya votaste por esta canción." }, { status: 409 });
   }
   if (error) {
-    console.error("Could not save vote:", error.message);
+    logServerError("requests.vote", "Could not save vote", error, { slug, requestId });
     return reply({ error: "No se pudo guardar tu voto." }, { status: 500 });
   }
   return reply({ ok: true }, { status: 201 });

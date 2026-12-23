@@ -1,0 +1,29 @@
+import { expect, test } from "@playwright/test";
+
+test.describe("páginas públicas", () => {
+  test("la portada muestra el mensaje principal y enlaces de acción", async ({ page }) => {
+    await page.goto("/");
+    await expect(page.getByRole("heading", { level: 1 })).toContainText("La música de tu evento");
+    await expect(page.getByRole("link", { name: "Crear mi evento" })).toHaveAttribute("href", "/dashboard");
+    await expect(page.getByRole("link", { name: "Abrir panel" })).toHaveAttribute("href", "/dashboard");
+  });
+
+  test("el acceso permite cambiar entre iniciar sesión y crear cuenta", async ({ page }) => {
+    await page.goto("/login");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Bienvenido de vuelta");
+    const signupTab = page.getByRole("button", { name: "Crear cuenta" }).first();
+    await signupTab.click();
+    await expect(signupTab).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Crea tu cuenta de DJ");
+    await expect(page.getByLabel("Correo electrónico")).toBeVisible();
+    await expect(page.getByLabel("Contraseña")).toBeVisible();
+  });
+
+  test("la página de evento muestra el QR cuando existe un evento real", async ({ page }) => {
+    const slug = process.env.E2E_EVENT_SLUG;
+    test.skip(!slug, "Configura E2E_EVENT_SLUG para probar un evento público real");
+    await page.goto(`/e/${slug}`);
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Lo que viene" })).toBeVisible();
+  });
+});

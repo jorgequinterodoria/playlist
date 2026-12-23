@@ -3,9 +3,31 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { isEventManager } from "@/lib/server/event-access";
 import { clientIp, isUuid } from "@/lib/server/security";
 import { enforceRateLimit } from "@/lib/server/rate-limit";
+import { logServerError } from "@/lib/server/logger";
+import { REQUEST_PUBLIC_COLUMNS } from "@/lib/server/event-data";
 import type { RequestStatus } from "@/lib/types";
 
 const statuses: RequestStatus[] = ["pending", "approved", "playing", "played", "rejected"];
+
+async function resolveManagedEvent(slug: string, request: Request) {
+  const admin = createAdminClient();
+  const { data: event, error } = await admin
+    .from("events")
+    .select("id, owner_id")
+    .eq("slug", slug)
+    .maybeSingle();
+  if (error) {
+    logServerError("events.manage.lookup", "Could not load event", error, { slug });
+    return { response: NextResponse.json({ error: "No se pudo cargar el evento." }, { status: 500 }) };
+  }
+  if (!event) {
+    return { response: NextResponse.json({ error: "No encontramos este evento." }, { status: 404 }) };
+  }
+  if (!(await isEventManager(event, request))) {
+    return { response: NextResponse.json({ error: "Acceso de anfitrión no válido." }, { status: 401 }) };
+  }
+  return { event };
+}
 
 export async function PATCH(request: Request, { params }: { params: Promise<{ slug: string; requestId: string }> }) {
   const { slug, requestId } = await params;
@@ -15,26 +37,24 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ sl
   if (!(await enforceRateLimit(`manage-request:${slug}:${clientIp(request)}`, 300))) {
     return NextResponse.json({ error: "Demasiados cambios seguidos. Espera un momento." }, { status: 429 });
   }
-  if (!(await isEventManager(slug, request))) {
-    return NextResponse.json({ error: "Acceso de anfitrión no válido." }, { status: 401 });
-  }
   const body: unknown = await request.json().catch(() => null);
   const status = body && typeof body === "object" ? (body as Record<string, unknown>).status : null;
   if (typeof status !== "string" || !statuses.includes(status as RequestStatus)) {
     return NextResponse.json({ error: "Estado no válido." }, { status: 400 });
   }
+  const access = await resolveManagedEvent(slug, request);
+  if (!access.event) return access.response;
+
   const admin = createAdminClient();
-  const { data: event } = await admin.from("events").select("id").eq("slug", slug).single();
-  if (!event) return NextResponse.json({ error: "No encontramos este evento." }, { status: 404 });
   const { data, error } = await admin
     .from("song_requests")
     .update({ status })
     .eq("id", requestId)
-    .eq("event_id", event.id)
-    .select("id, event_id, title, artist, note, requester, status, vote_count, created_at, updated_at")
+    .eq("event_id", access.event.id)
+    .select(REQUEST_PUBLIC_COLUMNS)
     .maybeSingle();
   if (error) {
-    console.error("Could not update request:", error.message);
+    logServerError("requests.update", "Could not update request", error, { slug, requestId });
     return NextResponse.json({ error: "No se pudo actualizar el pedido." }, { status: 500 });
   }
   if (!data) return NextResponse.json({ error: "No encontramos este pedido." }, { status: 404 });
@@ -49,20 +69,21 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ s
   if (!(await enforceRateLimit(`manage-request:${slug}:${clientIp(request)}`, 300))) {
     return NextResponse.json({ error: "Demasiados cambios seguidos. Espera un momento." }, { status: 429 });
   }
-  if (!(await isEventManager(slug, request))) {
-    return NextResponse.json({ error: "Acceso de anfitrión no válido." }, { status: 401 });
-  }
+  const access = await resolveManagedEvent(slug, request);
+  if (!access.event) return access.response;
+
   const admin = createAdminClient();
-  const { data: event } = await admin.from("events").select("id").eq("slug", slug).single();
-  if (!event) return NextResponse.json({ error: "No encontramos este evento." }, { status: 404 });
-  const { error } = await admin
+  const { data, error } = await admin
     .from("song_requests")
     .delete()
     .eq("id", requestId)
-    .eq("event_id", event.id);
+    .eq("event_id", access.event.id)
+    .select("id")
+    .maybeSingle();
   if (error) {
-    console.error("Could not delete request:", error.message);
+    logServerError("requests.delete", "Could not delete request", error, { slug, requestId });
     return NextResponse.json({ error: "No se pudo eliminar el pedido." }, { status: 500 });
   }
+  if (!data) return NextResponse.json({ error: "No encontramos este pedido." }, { status: 404 });
   return NextResponse.json({ ok: true });
 }

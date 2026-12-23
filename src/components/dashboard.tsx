@@ -13,43 +13,17 @@ import { QrCard } from "@/components/qr-card";
 import { DjProfileEditor } from "@/components/dj-profile-editor";
 import { RequestStatusPill } from "@/components/request-status";
 import { getDeviceId } from "@/lib/client/device";
+import { readJson } from "@/lib/client/http";
+import { settingsFormFor, type EventSettingsForm } from "@/lib/event-form";
+import { filterDashboardRequests } from "@/lib/queue";
+import { authErrorMessage } from "@/lib/auth-messages";
 import { getSupabaseBrowserClient } from "@/lib/supabase/browser";
 import type { DjProfile, EventRecord, EventResponse, RequestStatus, SongRequest } from "@/lib/types";
 
 type DashboardPayload = EventResponse & { hostKey?: string; error?: string };
-type EventSettingsForm = {
-  name: string;
-  startsAt: string;
-  requestLimit: string;
-  approvalMode: boolean;
-  pinRequired: boolean;
-  pin: string;
-};
 const HOST_SLUG_KEY = "requestlive-host-slug";
 const HOST_TOKEN_KEY = "requestlive-host-key";
 const EMPTY_PROFILE: DjProfile = { artistName: "", instagram: "", facebook: "" };
-
-function settingsFormFor(event: EventRecord): EventSettingsForm {
-  const startsAt = event.starts_at ? new Date(event.starts_at) : null;
-  const localStartsAt = startsAt
-    ? new Date(startsAt.getTime() - startsAt.getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
-    : "";
-  return {
-    name: event.name,
-    startsAt: localStartsAt,
-    requestLimit: String(event.request_limit),
-    approvalMode: event.approval_mode,
-    pinRequired: event.pin_required,
-    pin: "",
-  };
-}
-
-function sortedQueue(items: SongRequest[]) {
-  return [...items].sort((a, b) => {
-    const stateRank: Record<RequestStatus, number> = { playing: 0, pending: 1, approved: 2, played: 3, rejected: 4 };
-    return stateRank[a.status] - stateRank[b.status] || b.vote_count - a.vote_count || a.created_at.localeCompare(b.created_at);
-  });
-}
 
 export function Dashboard({ userEmail }: { userEmail: string }) {
   const router = useRouter();
@@ -73,6 +47,9 @@ export function Dashboard({ userEmail }: { userEmail: string }) {
   const [onlineCount, setOnlineCount] = useState(0);
   const [connected, setConnected] = useState(false);
   const [showNewHostKey, setShowNewHostKey] = useState(false);
+  const [historyHasMore, setHistoryHasMore] = useState(false);
+  const [historyNextBefore, setHistoryNextBefore] = useState<string | null>(null);
+  const [loadingMoreHistory, setLoadingMoreHistory] = useState(false);
   const [form, setForm] = useState({ name: "", slug: "", startsAt: "", pin: "", requestLimit: "3", approvalMode: true });
   const [settingsForm, setSettingsForm] = useState<EventSettingsForm>({
     name: "",
@@ -99,12 +76,14 @@ export function Dashboard({ userEmail }: { userEmail: string }) {
         headers: { Authorization: `Bearer ${key}` },
         cache: "no-store",
       });
-      const payload = (await response.json()) as DashboardPayload;
+      const payload = await readJson<DashboardPayload>(response, "No se pudo abrir el evento.");
       if (!response.ok) throw new Error(payload.error ?? "No se pudo abrir el evento.");
       setEvent(payload.event);
       setSettingsForm(settingsFormFor(payload.event));
       setEditingSettings(false);
       setRequests(payload.requests);
+      setHistoryHasMore(Boolean(payload.historyHasMore));
+      setHistoryNextBefore(payload.historyNextBefore ?? null);
       setHostKey(key);
       setScreen("create");
       window.sessionStorage.setItem(HOST_SLUG_KEY, slug);
@@ -121,7 +100,7 @@ export function Dashboard({ userEmail }: { userEmail: string }) {
     setLoadingEvents(true);
     try {
       const response = await fetch("/api/events", { cache: "no-store" });
-      const payload = (await response.json()) as { events?: EventRecord[]; error?: string };
+      const payload = await readJson<{ events?: EventRecord[] }>(response, "No se pudieron cargar tus eventos.");
       if (!response.ok) throw new Error(payload.error ?? "No se pudieron cargar tus eventos.");
       setMyEvents(payload.events ?? []);
     } catch (cause) {
@@ -134,7 +113,7 @@ export function Dashboard({ userEmail }: { userEmail: string }) {
   const loadProfile = useCallback(async () => {
     try {
       const response = await fetch("/api/profile", { cache: "no-store" });
-      const payload = (await response.json()) as { profile?: DjProfile; error?: string };
+      const payload = await readJson<{ profile?: DjProfile }>(response, "No se pudo cargar tu perfil.");
       if (!response.ok || !payload.profile) throw new Error(payload.error ?? "No se pudo cargar tu perfil.");
       setProfile(payload.profile);
     } catch (cause) {
@@ -154,7 +133,7 @@ export function Dashboard({ userEmail }: { userEmail: string }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(profile),
       });
-      const payload = (await response.json()) as { profile?: DjProfile; error?: string };
+      const payload = await readJson<{ profile?: DjProfile }>(response, "No se pudo guardar tu perfil.");
       if (!response.ok || !payload.profile) throw new Error(payload.error ?? "No se pudo guardar tu perfil.");
       setProfile(payload.profile);
       setProfileSaved(true);
@@ -188,7 +167,7 @@ export function Dashboard({ userEmail }: { userEmail: string }) {
           pin: settingsForm.pin,
         }),
       });
-      const payload = (await response.json()) as { event?: EventRecord; error?: string };
+      const payload = await readJson<{ event?: EventRecord }>(response, "No se pudieron guardar los ajustes.");
       const updatedEvent = payload.event;
       if (!response.ok || !updatedEvent) {
         throw new Error(payload.error ?? "No se pudieron guardar los ajustes.");
@@ -268,10 +247,10 @@ export function Dashboard({ userEmail }: { userEmail: string }) {
     };
   }, [currentEventId]);
 
-  const filteredRequests = useMemo(() => sortedQueue(requests).filter((item) => {
-    const search = `${item.title} ${item.artist} ${item.requester}`.toLocaleLowerCase();
-    return (statusFilter === "all" || item.status === statusFilter) && search.includes(query.toLocaleLowerCase().trim());
-  }), [requests, statusFilter, query]);
+  const filteredRequests = useMemo(
+    () => filterDashboardRequests(requests, statusFilter, query),
+    [requests, statusFilter, query],
+  );
   const liveCount = requests.filter((item) => ["pending", "approved", "playing"].includes(item.status)).length;
   const pendingCount = requests.filter((item) => item.status === "pending").length;
   const playingRequest = requests.find((item) => item.status === "playing");
@@ -296,7 +275,7 @@ export function Dashboard({ userEmail }: { userEmail: string }) {
           approvalMode: form.approvalMode,
         }),
       });
-      const payload = (await response.json()) as DashboardPayload;
+      const payload = await readJson<DashboardPayload>(response, "No se pudo crear el evento.");
       if (!response.ok || !payload.event || !payload.hostKey) {
         throw new Error(payload.error ?? "No se pudo crear el evento.");
       }
@@ -311,61 +290,95 @@ export function Dashboard({ userEmail }: { userEmail: string }) {
   }
 
   async function mutateRequest(songRequest: SongRequest, status: RequestStatus) {
-    const previous = requests;
+    if (!event) return;
+    const previousStatus = songRequest.status;
+    setError("");
     setRequests((current) => current.map((item) => item.id === songRequest.id ? { ...item, status } : item));
     try {
-      const response = await authorizedFetch(`/api/events/${encodeURIComponent(event!.slug)}/requests/${songRequest.id}`, {
+      const response = await authorizedFetch(`/api/events/${encodeURIComponent(event.slug)}/requests/${songRequest.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ status }),
       });
-      const payload = (await response.json()) as { request?: SongRequest; error?: string };
+      const payload = await readJson<{ request?: SongRequest }>(response, "No se pudo actualizar la canción.");
       if (!response.ok || !payload.request) throw new Error(payload.error ?? "No se pudo actualizar la canción.");
       setRequests((current) => current.map((item) => item.id === songRequest.id ? payload.request! : item));
     } catch (cause) {
-      setRequests(previous);
+      setRequests((current) => current.map((item) => item.id === songRequest.id ? { ...item, status: previousStatus } : item));
       setError(cause instanceof Error ? cause.message : "No se pudo actualizar la canción.");
     }
   }
 
   async function togglePause() {
     if (!event) return;
-    const nextPaused = !event.is_paused;
-    setEvent({ ...event, is_paused: nextPaused });
+    const previousPaused = event.is_paused;
+    const nextPaused = !previousPaused;
+    setError("");
+    setEvent((current) => current ? { ...current, is_paused: nextPaused } : current);
+    setMyEvents((current) => current.map((item) => item.id === event.id ? { ...item, is_paused: nextPaused } : item));
     try {
       const response = await authorizedFetch(`/api/events/${encodeURIComponent(event.slug)}/manage`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "pause", isPaused: nextPaused }),
       });
-      const payload = (await response.json()) as { error?: string; isPaused?: boolean };
+      const payload = await readJson<{ isPaused?: boolean }>(response, "No se pudo pausar el evento.");
       if (!response.ok) throw new Error(payload.error ?? "No se pudo pausar el evento.");
     } catch (cause) {
-      setEvent({ ...event, is_paused: !nextPaused });
+      setEvent((current) => current ? { ...current, is_paused: previousPaused } : current);
+      setMyEvents((current) => current.map((item) => item.id === event.id ? { ...item, is_paused: previousPaused } : item));
       setError(cause instanceof Error ? cause.message : "No se pudo pausar el evento.");
     }
   }
 
   async function clearHistory() {
     if (!event || !window.confirm("¿Eliminar del evento todo el historial reproducido y rechazado?")) return;
+    setError("");
     try {
       const response = await authorizedFetch(`/api/events/${encodeURIComponent(event.slug)}/manage`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "clear-history" }),
       });
-      const payload = (await response.json()) as { error?: string };
+      const payload = await readJson<{ ok?: boolean }>(response, "No se pudo limpiar el historial.");
       if (!response.ok) throw new Error(payload.error ?? "No se pudo limpiar el historial.");
       setRequests((current) => current.filter((item) => item.status !== "played" && item.status !== "rejected"));
+      setHistoryHasMore(false);
+      setHistoryNextBefore(null);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "No se pudo limpiar el historial.");
     }
   }
 
-  async function deleteRequest(songRequest: SongRequest) {
+  async function loadMoreHistory() {
+    if (!event || !historyNextBefore || loadingMoreHistory) return;
+    setLoadingMoreHistory(true);
+    setError("");
     try {
-      const response = await authorizedFetch(`/api/events/${encodeURIComponent(event!.slug)}/requests/${songRequest.id}`, { method: "DELETE" });
-      const payload = (await response.json()) as { error?: string };
+      const params = new URLSearchParams({ historyBefore: historyNextBefore });
+      const response = await authorizedFetch(`/api/events/${encodeURIComponent(event.slug)}?${params.toString()}`);
+      const payload = await readJson<DashboardPayload>(response, "No se pudo cargar más historial.");
+      if (!response.ok) throw new Error(payload.error ?? "No se pudo cargar más historial.");
+      const older = payload.requests ?? [];
+      setRequests((current) => {
+        const existingIds = new Set(current.map((item) => item.id));
+        return [...current, ...older.filter((item) => !existingIds.has(item.id))];
+      });
+      setHistoryHasMore(Boolean(payload.historyHasMore));
+      setHistoryNextBefore(payload.historyNextBefore ?? null);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "No se pudo cargar más historial.");
+    } finally {
+      setLoadingMoreHistory(false);
+    }
+  }
+
+  async function deleteRequest(songRequest: SongRequest) {
+    if (!event) return;
+    setError("");
+    try {
+      const response = await authorizedFetch(`/api/events/${encodeURIComponent(event.slug)}/requests/${songRequest.id}`, { method: "DELETE" });
+      const payload = await readJson<{ ok?: boolean }>(response, "No se pudo eliminar el pedido.");
       if (!response.ok) throw new Error(payload.error ?? "No se pudo eliminar el pedido.");
       setRequests((current) => current.filter((item) => item.id !== songRequest.id));
     } catch (cause) {
@@ -402,21 +415,28 @@ export function Dashboard({ userEmail }: { userEmail: string }) {
   async function signOutAccount() {
     const { error: signOutError } = await getSupabaseBrowserClient().auth.signOut();
     if (signOutError) {
-      setError(signOutError.message);
+      setError(authErrorMessage(signOutError));
       return;
     }
     router.replace("/login");
   }
 
   if (loading) {
-    return <main className="grid min-h-screen place-items-center bg-cloud"><LoaderCircle className="animate-spin text-violet" /></main>;
+    return (
+      <main className="grid min-h-screen place-items-center bg-cloud" role="status" aria-label="Cargando evento">
+        <div className="flex flex-col items-center gap-3 text-sm text-muted">
+          <LoaderCircle className="animate-spin text-violet" aria-hidden="true" />
+          Cargando evento…
+        </div>
+      </main>
+    );
   }
 
   if (!event) {
     return (
       <main className="min-h-screen bg-cloud px-4 py-6 sm:px-6 sm:py-10">
         <div className="mx-auto max-w-5xl">
-          <nav className="flex items-center justify-between"><Link href="/"><Brand /></Link><div className="flex items-center gap-2"><span className="hidden text-xs text-muted sm:inline">{userEmail}</span><button onClick={() => void signOutAccount()} className="button-quiet"><LockKeyhole size={15} /> Cerrar sesión</button></div></nav>
+          <nav className="flex items-center justify-between"><Link href="/"><Brand /></Link><div className="flex items-center gap-2"><span className="hidden text-xs text-muted sm:inline">{userEmail}</span><button type="button" onClick={() => void signOutAccount()} className="button-quiet"><LockKeyhole size={15} aria-hidden="true" /> Cerrar sesión</button></div></nav>
           <div className="mx-auto mt-10 grid max-w-4xl gap-6 md:grid-cols-[1.05fr_.95fr] md:items-center md:gap-12">
             <section>
               <span className="inline-flex items-center gap-2 rounded-full bg-lime/50 px-3 py-1.5 text-xs font-medium text-ink"><Radio size={14} /> Tu evento, tu ritmo</span>
@@ -426,17 +446,17 @@ export function Dashboard({ userEmail }: { userEmail: string }) {
             </section>
             <section className="rounded-3xl border border-line bg-white p-5 shadow-card sm:p-7">
               <div className="mb-5 flex gap-2 rounded-xl bg-cloud p-1">
-                <button onClick={() => { setScreen("events"); setError(""); }} className={`flex-1 rounded-lg px-2 py-2 text-xs font-medium sm:text-sm ${screen === "events" ? "bg-white text-ink shadow-sm" : "text-muted"}`}>Mis eventos</button>
-                <button onClick={() => { setScreen("create"); setError(""); }} className={`flex-1 rounded-lg px-2 py-2 text-xs font-medium sm:text-sm ${screen === "create" ? "bg-white text-ink shadow-sm" : "text-muted"}`}>Crear evento</button>
-                <button onClick={() => { setScreen("profile"); setError(""); }} className={`flex-1 rounded-lg px-2 py-2 text-xs font-medium sm:text-sm ${screen === "profile" ? "bg-white text-ink shadow-sm" : "text-muted"}`}>Perfil</button>
-                <button onClick={() => { setScreen("access"); setError(""); }} className={`flex-1 rounded-lg px-2 py-2 text-xs font-medium sm:text-sm ${screen === "access" ? "bg-white text-ink shadow-sm" : "text-muted"}`}>Con llave</button>
+                <button type="button" aria-pressed={screen === "events"} onClick={() => { setScreen("events"); setError(""); }} className={`flex-1 rounded-lg px-2 py-2 text-xs font-medium sm:text-sm ${screen === "events" ? "bg-white text-ink shadow-sm" : "text-muted"}`}>Mis eventos</button>
+                <button type="button" aria-pressed={screen === "create"} onClick={() => { setScreen("create"); setError(""); }} className={`flex-1 rounded-lg px-2 py-2 text-xs font-medium sm:text-sm ${screen === "create" ? "bg-white text-ink shadow-sm" : "text-muted"}`}>Crear evento</button>
+                <button type="button" aria-pressed={screen === "profile"} onClick={() => { setScreen("profile"); setError(""); }} className={`flex-1 rounded-lg px-2 py-2 text-xs font-medium sm:text-sm ${screen === "profile" ? "bg-white text-ink shadow-sm" : "text-muted"}`}>Perfil</button>
+                <button type="button" aria-pressed={screen === "access"} onClick={() => { setScreen("access"); setError(""); }} className={`flex-1 rounded-lg px-2 py-2 text-xs font-medium sm:text-sm ${screen === "access" ? "bg-white text-ink shadow-sm" : "text-muted"}`}>Con llave</button>
               </div>
-              {error && <p role="alert" className="mb-4 rounded-xl bg-[#fff3f1] px-3 py-2 text-xs text-[#a14337]">{error}</p>}
+              {error && <p role="alert" aria-live="assertive" className="mb-4 rounded-xl bg-[#fff3f1] px-3 py-2 text-xs text-[#a14337]">{error}</p>}
               {screen === "events" ? (
                 <div>
                   <div className="flex items-center justify-between gap-3"><div><p className="text-lg font-semibold">Tus eventos</p><p className="mt-1 text-xs text-muted">Solo tú puedes administrar los eventos de esta cuenta.</p></div><button onClick={() => setScreen("create")} className="button-primary shrink-0"><Sparkles size={14} /> Crear</button></div>
-                  {loadingEvents ? <div className="grid min-h-32 place-items-center"><LoaderCircle size={20} className="animate-spin text-violet" /></div> : myEvents.length ? (
-                    <div className="mt-4 space-y-2">{myEvents.map((item) => <button key={item.id} onClick={() => void loadEvent(item.slug, "")} className="flex w-full items-center justify-between gap-3 rounded-xl border border-line px-3.5 py-3 text-left transition hover:border-violet/40 hover:bg-violet/[.03]"><span className="min-w-0"><span className="block truncate text-sm font-semibold">{item.name}</span><span className="mt-1 block truncate text-xs text-muted">/e/{item.slug}</span></span><ArrowUpRight size={16} className="shrink-0 text-violet" /></button>)}</div>
+                  {loadingEvents ? <div role="status" aria-label="Cargando eventos" className="grid min-h-32 place-items-center"><LoaderCircle size={20} className="animate-spin text-violet" aria-hidden="true" /></div> : myEvents.length ? (
+                    <div className="mt-4 space-y-2">{myEvents.map((item) => <button type="button" key={item.id} onClick={() => void loadEvent(item.slug, "")} className="flex w-full items-center justify-between gap-3 rounded-xl border border-line px-3.5 py-3 text-left transition hover:border-violet/40 hover:bg-violet/[.03]"><span className="min-w-0"><span className="block truncate text-sm font-semibold">{item.name}</span><span className="mt-1 block truncate text-xs text-muted">/e/{item.slug}</span></span><ArrowUpRight size={16} className="shrink-0 text-violet" aria-hidden="true" /></button>)}</div>
                   ) : <div className="mt-4 rounded-xl bg-cloud px-4 py-6 text-center"><p className="text-sm font-medium">Aún no tienes eventos</p><p className="mt-1 text-xs text-muted">Crea uno y quedará guardado en tu cuenta.</p></div>}
                 </div>
               ) : screen === "create" ? (
@@ -510,8 +530,8 @@ export function Dashboard({ userEmail }: { userEmail: string }) {
             <span className="hidden max-w-40 truncate text-xs text-muted lg:block">{userEmail}</span>
             <span className="flex items-center gap-1.5 rounded-full bg-lime/30 px-2.5 py-1.5 text-[10px] font-medium text-ink sm:px-3 sm:text-xs"><span className={`live-dot ${connected ? "" : "opacity-40"}`} /> {connected ? "En vivo" : "Conectando"}</span>
             <button onClick={() => void copyGuestLink()} className="button-subtle hidden sm:flex"><Copy size={15} /> Copiar enlace</button>
-            <button onClick={signOut} className="button-quiet px-2.5 text-xs" title="Volver a mis eventos"><ArrowLeft size={15} /><span className="hidden sm:inline">Mis eventos</span></button>
-            <button onClick={() => void signOutAccount()} className="button-quiet px-2.5 text-xs" title="Cerrar sesión"><LockKeyhole size={15} /><span className="hidden sm:inline">Salir</span></button>
+            <button type="button" onClick={signOut} className="button-quiet px-2.5 text-xs" title="Volver a mis eventos" aria-label="Volver a mis eventos"><ArrowLeft size={15} aria-hidden="true" /><span className="hidden sm:inline" aria-hidden="true">Mis eventos</span></button>
+            <button type="button" onClick={() => void signOutAccount()} className="button-quiet px-2.5 text-xs" title="Cerrar sesión" aria-label="Cerrar sesión"><LockKeyhole size={15} aria-hidden="true" /><span className="hidden sm:inline" aria-hidden="true">Salir</span></button>
           </div>
         </div>
       </header>
@@ -529,11 +549,12 @@ export function Dashboard({ userEmail }: { userEmail: string }) {
             <div className="flex shrink-0 gap-2"><button onClick={() => void copyHostKey()} className="button-subtle"><Copy size={14} /> Copiar llave</button><button onClick={() => setShowNewHostKey(false)} className="button-quiet" aria-label="Cerrar aviso"><X size={15} /></button></div>
           </section>
         )}
-        {error && <div role="alert" className="mb-4 flex items-center justify-between rounded-xl border border-[#f0caca] bg-[#fff3f1] px-4 py-3 text-sm text-[#a14337]">{error}<button onClick={() => setError("")}><X size={16} /></button></div>}
+        {error && <div role="alert" aria-live="assertive" className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-[#f0caca] bg-[#fff3f1] px-4 py-3 text-sm text-[#8c352a]">{error}<button type="button" onClick={() => setError("")} aria-label="Cerrar error"><X size={16} aria-hidden="true" /></button></div>}
 
         <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_320px]">
           <div className="min-w-0 space-y-5">
-            <section className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <section className="grid grid-cols-2 gap-3 sm:grid-cols-4" aria-label="Resumen del evento">
+              <span className="sr-only" role="status" aria-live="polite">{liveCount} en la cola, {pendingCount} por aprobar.</span>
               {[
                 { label: "En la cola", value: liveCount, icon: Music2, tone: "bg-violet/10 text-violet" },
                 { label: "Por aprobar", value: pendingCount, icon: Clock3, tone: "bg-[#f6e5c4] text-[#916419]" },
@@ -548,9 +569,9 @@ export function Dashboard({ userEmail }: { userEmail: string }) {
             </section>
             {playingRequest && (
               <section className="flex items-center gap-3 rounded-2xl bg-ink px-4 py-3 text-white shadow-card">
-                <span className="grid size-9 place-items-center rounded-xl bg-white/10 text-lime"><Disc3 size={19} className="animate-[spin_8s_linear_infinite]" /></span>
-                <div className="min-w-0 flex-1"><p className="text-[9px] uppercase tracking-[.16em] text-white/50">Sonando ahora</p><p className="truncate text-sm font-medium">{playingRequest.title} <span className="font-normal text-white/60">· {playingRequest.artist}</span></p></div>
-                <button onClick={() => void mutateRequest(playingRequest, "played")} className="button-on-dark"><Check size={14} /> Terminó</button>
+                <span className="grid size-9 place-items-center rounded-xl bg-white/10 text-lime" aria-hidden="true"><Disc3 size={19} className="animate-[spin_8s_linear_infinite]" /></span>
+                <div className="min-w-0 flex-1"><p className="text-[9px] uppercase tracking-[.16em] text-white/70">Sonando ahora</p><p className="truncate text-sm font-medium">{playingRequest.title} <span className="font-normal text-white/70">· {playingRequest.artist}</span></p></div>
+                <button type="button" onClick={() => void mutateRequest(playingRequest, "played")} className="button-on-dark"><Check size={14} aria-hidden="true" /> Terminó</button>
               </section>
             )}
             <section className="overflow-hidden rounded-3xl border border-line bg-white shadow-sm">
@@ -560,12 +581,12 @@ export function Dashboard({ userEmail }: { userEmail: string }) {
                   <button onClick={() => void clearHistory()} className="button-quiet shrink-0 text-xs"><Trash2 size={14} /><span className="hidden sm:inline">Limpiar historial</span><span className="sm:hidden">Limpiar</span></button>
                 </div>
                 <label className="relative mt-4 block">
-                  <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
-                  <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Buscar canción, artista o persona..." className="input-field input-icon-field h-10" />
+                  <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted" aria-hidden="true" />
+                  <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Buscar canción, artista o persona..." aria-label="Buscar pedidos" className="input-field input-icon-field h-10" />
                 </label>
                 <div className="hide-scrollbar mt-3 flex gap-1.5 overflow-x-auto pb-0.5">
                   {activeFilters.map((filter) => (
-                    <button key={filter} onClick={() => setStatusFilter(filter)} className={`shrink-0 rounded-full px-3 py-1.5 text-[11px] font-medium transition ${statusFilter === filter ? "bg-ink text-white" : "bg-cloud text-muted hover:bg-line/60"}`}>{filterLabels[filter]}{filter === "pending" && pendingCount > 0 && <span className="ml-1.5 rounded-full bg-lime px-1.5 py-0.5 text-[9px] text-ink">{pendingCount}</span>}</button>
+                    <button type="button" key={filter} aria-pressed={statusFilter === filter} onClick={() => setStatusFilter(filter)} className={`shrink-0 rounded-full px-3 py-1.5 text-[11px] font-medium transition ${statusFilter === filter ? "bg-ink text-white" : "bg-cloud text-muted hover:bg-line/60"}`}>{filterLabels[filter]}{filter === "pending" && pendingCount > 0 && <span className="ml-1.5 rounded-full bg-lime px-1.5 py-0.5 text-[9px] text-ink">{pendingCount}</span>}</button>
                   ))}
                 </div>
               </div>
@@ -583,14 +604,22 @@ export function Dashboard({ userEmail }: { userEmail: string }) {
                       </div>
                       <div className="flex shrink-0 items-center gap-2">
                         <span className="flex items-center gap-1 text-xs font-semibold text-violet"><ArrowUpRight size={14} />{item.vote_count}</span>
-                        {item.status === "pending" && <button title="Aprobar pedido" onClick={() => void mutateRequest(item, "approved")} className="action-icon bg-[#e7f2d5] text-[#486321] hover:bg-[#d8eabd]"><CheckCheck size={16} /></button>}
-                        {(item.status === "pending" || item.status === "approved") && <button title="Reproducir ahora" onClick={() => void mutateRequest(item, "playing")} className="action-icon bg-ink text-white hover:bg-violet"><Play size={15} fill="currentColor" /></button>}
-                        {item.status === "playing" && <button title="Marcar como reproducida" onClick={() => void mutateRequest(item, "played")} className="action-icon bg-cloud text-ink hover:bg-line"><Check size={16} /></button>}
-                        {item.status !== "rejected" && item.status !== "played" && <button title="Rechazar / ocultar" onClick={() => void mutateRequest(item, "rejected")} className="action-icon bg-[#fff0ee] text-[#a14337] hover:bg-[#ffe0da]"><X size={16} /></button>}
-                        {(item.status === "played" || item.status === "rejected") && <button title="Eliminar del historial" onClick={() => void deleteRequest(item)} className="action-icon bg-cloud text-muted hover:text-[#a14337]"><Trash2 size={15} /></button>}
+                        {item.status === "pending" && <button type="button" title="Aprobar pedido" aria-label={`Aprobar ${item.title}`} onClick={() => void mutateRequest(item, "approved")} className="action-icon bg-[#e7f2d5] text-[#486321] hover:bg-[#d8eabd]"><CheckCheck size={16} aria-hidden="true" /></button>}
+                        {(item.status === "pending" || item.status === "approved") && <button type="button" title="Reproducir ahora" aria-label={`Reproducir ahora ${item.title}`} onClick={() => void mutateRequest(item, "playing")} className="action-icon bg-ink text-white hover:bg-violet"><Play size={15} fill="currentColor" aria-hidden="true" /></button>}
+                        {item.status === "playing" && <button type="button" title="Marcar como reproducida" aria-label={`Marcar como reproducida ${item.title}`} onClick={() => void mutateRequest(item, "played")} className="action-icon bg-cloud text-ink hover:bg-line"><Check size={16} aria-hidden="true" /></button>}
+                        {item.status !== "rejected" && item.status !== "played" && <button type="button" title="Rechazar / ocultar" aria-label={`Rechazar ${item.title}`} onClick={() => void mutateRequest(item, "rejected")} className="action-icon bg-[#fff0ee] text-[#a14337] hover:bg-[#ffe0da]"><X size={16} aria-hidden="true" /></button>}
+                        {(item.status === "played" || item.status === "rejected") && <button type="button" title="Eliminar del historial" aria-label={`Eliminar del historial ${item.title}`} onClick={() => void deleteRequest(item)} className="action-icon bg-cloud text-muted hover:text-[#a14337]"><Trash2 size={15} aria-hidden="true" /></button>}
                       </div>
                     </article>
                   ))}
+                </div>
+              )}
+              {historyHasMore && (
+                <div className="border-t border-line p-3 text-center">
+                  <button type="button" onClick={() => void loadMoreHistory()} disabled={loadingMoreHistory} className="button-subtle">
+                    {loadingMoreHistory ? <LoaderCircle size={14} className="animate-spin" aria-hidden="true" /> : <ArrowDownWideNarrow size={14} aria-hidden="true" />}
+                    {loadingMoreHistory ? "Cargando historial..." : "Cargar pedidos anteriores"}
+                  </button>
                 </div>
               )}
             </section>

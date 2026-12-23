@@ -7,32 +7,9 @@ import { ArrowLeft, LoaderCircle, LogIn, Mail, Radio, UserPlus } from "lucide-re
 import { Brand } from "@/components/brand";
 import { TurnstileWidget } from "@/components/turnstile-widget";
 import { getSupabaseBrowserClient } from "@/lib/supabase/browser";
+import { authErrorMessage } from "@/lib/auth-messages";
 
 const TURNSTILE_SITE_KEY = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY ?? "";
-
-function authErrorMessage(error: { message?: string; code?: string }) {
-  const code = error.code ?? "";
-  const message = error.message ?? "";
-  if (code === "invalid_credentials" || /invalid login credentials/i.test(message)) {
-    return "Correo o contraseña incorrectos.";
-  }
-  if (code === "email_not_confirmed" || /email not confirmed/i.test(message)) {
-    return "Confirma tu correo electrónico antes de iniciar sesión.";
-  }
-  if (code === "over_email_send_rate_limit" || code === "over_request_rate_limit" || /rate limit/i.test(message)) {
-    return "Demasiados intentos. Espera unos minutos antes de volver a intentarlo.";
-  }
-  if (code === "weak_password") {
-    return "La contraseña no cumple los requisitos de seguridad.";
-  }
-  if (code === "captcha_failed" || /captcha/i.test(message)) {
-    return "No se pudo completar la verificación antibots. Inténtalo de nuevo.";
-  }
-  if (code === "signup_disabled") {
-    return "El registro está deshabilitado temporalmente.";
-  }
-  return "No se pudo completar el acceso. Inténtalo de nuevo.";
-}
 
 export default function LoginPage() {
   const router = useRouter();
@@ -133,8 +110,8 @@ export default function LoginPage() {
                 {mode === "login" ? "Inicia sesión para administrar tus eventos." : "Regístrate para crear y guardar tus eventos. Te enviaremos un correo de confirmación."}
               </p>
               <div className="mt-6 flex gap-2 rounded-xl bg-cloud p-1">
-                <button type="button" onClick={() => switchMode("login")} className={`flex-1 rounded-lg px-3 py-2 text-sm font-medium ${mode === "login" ? "bg-white text-ink shadow-sm" : "text-muted"}`}>Iniciar sesión</button>
-                <button type="button" onClick={() => switchMode("signup")} className={`flex-1 rounded-lg px-3 py-2 text-sm font-medium ${mode === "signup" ? "bg-white text-ink shadow-sm" : "text-muted"}`}>Crear cuenta</button>
+                <button type="button" onClick={() => switchMode("login")} aria-pressed={mode === "login"} className={`flex-1 rounded-lg px-3 py-2 text-sm font-medium ${mode === "login" ? "bg-white text-ink shadow-sm" : "text-muted"}`}>Iniciar sesión</button>
+                <button type="button" onClick={() => switchMode("signup")} aria-pressed={mode === "signup"} className={`flex-1 rounded-lg px-3 py-2 text-sm font-medium ${mode === "signup" ? "bg-white text-ink shadow-sm" : "text-muted"}`}>Crear cuenta</button>
               </div>
               <form onSubmit={submit} className="mt-5 space-y-4">
                 <label className="field-label block">Correo electrónico
@@ -148,7 +125,7 @@ export default function LoginPage() {
                     <TurnstileWidget siteKey={TURNSTILE_SITE_KEY} onToken={setCaptchaToken} resetKey={captchaReset} />
                   </div>
                 )}
-                {error && <p role="alert" className="rounded-xl bg-[#fff3f1] px-3 py-2 text-xs text-[#a14337]">{error}</p>}
+                {error && <p role="alert" aria-live="assertive" className="rounded-xl bg-[#fff3f1] px-3 py-2 text-xs text-[#a14337]">{error}</p>}
                 <button disabled={submitting} className="button-primary w-full py-3">
                   {submitting ? <LoaderCircle size={16} className="animate-spin" /> : mode === "login" ? <LogIn size={16} /> : <UserPlus size={16} />}
                   {submitting ? "Un momento..." : mode === "login" ? "Iniciar sesión" : "Crear cuenta"}

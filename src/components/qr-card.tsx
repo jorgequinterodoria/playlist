@@ -107,15 +107,15 @@ export function QrCard({ url, profile, profileLoading }: { url: string; profile:
         <span className="grid size-9 place-items-center rounded-xl bg-lime/40 text-ink"><Link2 size={17} /></span>
       </div>
       <div className="grid place-items-center rounded-2xl bg-[#f7f7f3] p-5">
-        <QRCodeSVG ref={svgRef} value={url} size={172} level="H" includeMargin bgColor="#f7f7f3" />
-        <QRCodeCanvas ref={canvasRef} value={url} size={600} level="H" includeMargin bgColor="#ffffff" className="hidden" />
+        <QRCodeSVG ref={svgRef} value={url} size={172} level="H" includeMargin bgColor="#f7f7f3" title="Código QR del evento" />
+        <QRCodeCanvas ref={canvasRef} value={url} size={600} level="H" includeMargin bgColor="#ffffff" className="hidden" aria-hidden="true" />
       </div>
       <p className="mt-3 truncate rounded-xl bg-cloud px-3 py-2 text-center text-xs text-muted">{url}</p>
-      {actionError && <p role="status" className="mt-2 text-center text-[10px] text-[#a14337]">{actionError}</p>}
+      {actionError && <p role="alert" className="mt-2 text-center text-[10px] text-[#8c352a]">{actionError}</p>}
       <div className="mt-3 grid grid-cols-3 gap-2">
-        <button onClick={() => void downloadPoster()} aria-label="Descargar afiche PNG" disabled={creatingPoster || profileLoading} className="button-subtle justify-center text-xs"><Download size={14} /> {profileLoading ? "Cargando..." : creatingPoster ? "Creando..." : "Afiche"}</button>
-        <button onClick={downloadSvg} className="button-subtle justify-center text-xs"><FileImage size={14} /> SVG</button>
-        <button onClick={copyLink} className="button-subtle justify-center text-xs"><Link2 size={14} /> Copiar</button>
+        <button type="button" onClick={() => void downloadPoster()} aria-label="Descargar afiche PNG" disabled={creatingPoster || profileLoading} className="button-subtle justify-center text-xs"><Download size={14} aria-hidden="true" /> {profileLoading ? "Cargando..." : creatingPoster ? "Creando..." : "Afiche"}</button>
+        <button type="button" onClick={downloadSvg} aria-label="Descargar código QR en SVG" className="button-subtle justify-center text-xs"><FileImage size={14} aria-hidden="true" /> SVG</button>
+        <button type="button" onClick={copyLink} aria-label="Copiar enlace del evento" className="button-subtle justify-center text-xs"><Link2 size={14} aria-hidden="true" /> Copiar</button>
       </div>
     </section>
   );

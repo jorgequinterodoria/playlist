@@ -3,20 +3,32 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { isEventManager } from "@/lib/server/event-access";
 import { clientIp, hashSecret } from "@/lib/server/security";
 import { enforceRateLimit } from "@/lib/server/rate-limit";
+import { logServerError } from "@/lib/server/logger";
+import { EVENT_PUBLIC_COLUMNS } from "@/lib/server/event-data";
 
 export async function POST(request: Request, { params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;
   if (!(await enforceRateLimit(`manage-event:${slug}:${clientIp(request)}`, 120))) {
     return NextResponse.json({ error: "Demasiados cambios seguidos. Espera un momento." }, { status: 429 });
   }
-  if (!(await isEventManager(slug, request))) {
+
+  const admin = createAdminClient();
+  const { data: event, error: eventError } = await admin
+    .from("events")
+    .select("id, is_paused, owner_id")
+    .eq("slug", slug)
+    .maybeSingle();
+  if (eventError) {
+    logServerError("events.manage.lookup", "Could not load event", eventError, { slug });
+    return NextResponse.json({ error: "No se pudo cargar el evento." }, { status: 500 });
+  }
+  if (!event) return NextResponse.json({ error: "No encontramos este evento." }, { status: 404 });
+  if (!(await isEventManager(event, request))) {
     return NextResponse.json({ error: "Acceso de anfitrión no válido." }, { status: 401 });
   }
+
   const body: unknown = await request.json().catch(() => null);
   const input = body && typeof body === "object" ? (body as Record<string, unknown>) : {};
-  const admin = createAdminClient();
-  const { data: event } = await admin.from("events").select("id, is_paused").eq("slug", slug).single();
-  if (!event) return NextResponse.json({ error: "No encontramos este evento." }, { status: 404 });
 
   if (input.action === "update-settings") {
     const name = typeof input.name === "string" ? input.name.trim() : "";
@@ -62,17 +74,17 @@ export async function POST(request: Request, { params }: { params: Promise<{ slu
       return NextResponse.json({ error: "Escribe un PIN para activar la protección del evento." }, { status: 400 });
     }
     if (error) {
-      console.error("Could not update event settings:", error.message);
+      logServerError("events.settings.update", "Could not update event settings", error, { slug });
       return NextResponse.json({ error: "No se pudieron guardar los ajustes." }, { status: 500 });
     }
 
     const { data: updatedEvent, error: loadError } = await admin
       .from("events")
-      .select("id, name, starts_at, slug, request_limit, approval_mode, is_paused, is_public, pin_required, created_at")
+      .select(EVENT_PUBLIC_COLUMNS)
       .eq("id", event.id)
       .single();
     if (loadError || !updatedEvent) {
-      console.error("Could not reload event settings:", loadError?.message);
+      logServerError("events.settings.reload", "Could not reload event settings", loadError, { slug });
       return NextResponse.json({ error: "Los ajustes se guardaron, pero no se pudieron volver a cargar." }, { status: 500 });
     }
     return NextResponse.json({ event: updatedEvent });
@@ -82,7 +94,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ slu
     const isPaused = typeof input.isPaused === "boolean" ? input.isPaused : !event.is_paused;
     const { error } = await admin.from("events").update({ is_paused: isPaused }).eq("id", event.id);
     if (error) {
-      console.error("Could not update event pause state:", error.message);
+      logServerError("events.pause", "Could not update event pause state", error, { slug });
       return NextResponse.json({ error: "No se pudo actualizar el evento." }, { status: 500 });
     }
     return NextResponse.json({ isPaused });
@@ -94,7 +106,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ slu
       .eq("event_id", event.id)
       .in("status", ["played", "rejected"]);
     if (error) {
-      console.error("Could not clear event history:", error.message);
+      logServerError("events.history.clear", "Could not clear event history", error, { slug });
       return NextResponse.json({ error: "No se pudo limpiar el historial." }, { status: 500 });
     }
     return NextResponse.json({ ok: true });

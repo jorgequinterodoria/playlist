@@ -3,6 +3,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { clientIp, createHostKey, hashSecret, slugify } from "@/lib/server/security";
 import { enforceRateLimit } from "@/lib/server/rate-limit";
 import { getAuthenticatedUser } from "@/lib/server/event-access";
+import { logServerError } from "@/lib/server/logger";
 import type { EventRecord } from "@/lib/types";
 
 export async function GET() {
@@ -16,7 +17,7 @@ export async function GET() {
     .eq("owner_id", user.id)
     .order("created_at", { ascending: false });
   if (error) {
-    console.error("Could not list user events:", error.message);
+    logServerError("events.list", "Could not list user events", error, { userId: user.id });
     return NextResponse.json({ error: "No se pudieron cargar tus eventos." }, { status: 500 });
   }
   return NextResponse.json({ events });
@@ -94,7 +95,7 @@ export async function POST(request: Request) {
       break;
     }
     if (error?.code === "23505") continue;
-    console.error("Could not create event:", error?.message);
+    logServerError("events.create", "Could not create event", error, { userId: user.id });
     return NextResponse.json({ error: "No se pudo crear el evento." }, { status: 500 });
   }
 

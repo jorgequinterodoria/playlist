@@ -3,6 +3,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { clientIp, hashDevice, verifySecret } from "@/lib/server/security";
 import { checkRateLimit, enforceRateLimit } from "@/lib/server/rate-limit";
 import { attachDeviceCookie, resolveDevice } from "@/lib/server/device";
+import { logServerError } from "@/lib/server/logger";
 
 const PIN_FAILURE_WINDOW_MS = 10 * 60_000;
 const PIN_FAILURE_IP_LIMIT = 20;
@@ -82,7 +83,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ slu
     if (error?.code === "23505") {
       return reply({ error: "Esa canción ya está en la cola." }, { status: 409 });
     }
-    console.error("Could not create song request:", error?.message);
+    logServerError("requests.create", "Could not create song request", error, { slug });
     return reply({ error: "No se pudo enviar el pedido." }, { status: 500 });
   }
 
