@@ -74,6 +74,115 @@ create index if not exists request_private_device_idx
   on public.request_private (device_hash);
 create index if not exists request_votes_request_idx
   on public.request_votes (request_id);
+create index if not exists song_requests_event_created_idx
+  on public.song_requests (event_id, created_at desc);
+
+create table if not exists public.rate_limits (
+  bucket_key text primary key,
+  window_start timestamptz not null default now(),
+  count integer not null default 0
+);
+
+create or replace function public.create_event(
+  p_name text,
+  p_slug text,
+  p_starts_at timestamptz,
+  p_request_limit integer,
+  p_approval_mode boolean,
+  p_pin_required boolean,
+  p_pin_hash text,
+  p_host_key_hash text,
+  p_owner_id uuid
+)
+returns public.events
+language plpgsql
+set search_path = public, pg_temp
+as $$
+declare
+  created public.events;
+begin
+  insert into public.events (
+    name, slug, starts_at, request_limit, approval_mode, pin_required, owner_id
+  )
+  values (
+    p_name, p_slug, p_starts_at, p_request_limit, p_approval_mode, p_pin_required, p_owner_id
+  )
+  returning * into created;
+
+  insert into public.event_secrets (event_id, host_key_hash, pin_hash)
+  values (created.id, p_host_key_hash, p_pin_hash);
+
+  return created;
+end;
+$$;
+
+revoke all on function public.create_event(text, text, timestamptz, integer, boolean, boolean, text, text, uuid)
+  from public, anon, authenticated;
+grant execute on function public.create_event(text, text, timestamptz, integer, boolean, boolean, text, text, uuid)
+  to service_role;
+
+create or replace function public.consume_rate_limit(
+  p_bucket_key text,
+  p_limit integer,
+  p_window_seconds integer
+)
+returns boolean
+language plpgsql
+set search_path = public, pg_temp
+as $$
+declare
+  current_count integer;
+begin
+  insert into public.rate_limits as rl (bucket_key, window_start, count)
+  values (p_bucket_key, now(), 1)
+  on conflict (bucket_key) do update
+    set count = case
+          when rl.window_start <= now() - make_interval(secs => p_window_seconds) then 1
+          else rl.count + 1
+        end,
+        window_start = case
+          when rl.window_start <= now() - make_interval(secs => p_window_seconds) then now()
+          else rl.window_start
+        end
+  returning count into current_count;
+
+  if random() < 0.01 then
+    delete from public.rate_limits where window_start < now() - interval '1 day';
+  end if;
+
+  return current_count <= p_limit;
+end;
+$$;
+
+create or replace function public.check_rate_limit(
+  p_bucket_key text,
+  p_limit integer,
+  p_window_seconds integer
+)
+returns boolean
+language sql
+stable
+set search_path = public, pg_temp
+as $$
+  select coalesce(
+    (
+      select count < p_limit
+      from public.rate_limits
+      where bucket_key = p_bucket_key
+        and window_start > now() - make_interval(secs => p_window_seconds)
+    ),
+    true
+  );
+$$;
+
+revoke all on function public.consume_rate_limit(text, integer, integer)
+  from public, anon, authenticated;
+grant execute on function public.consume_rate_limit(text, integer, integer)
+  to service_role;
+revoke all on function public.check_rate_limit(text, integer, integer)
+  from public, anon, authenticated;
+grant execute on function public.check_rate_limit(text, integer, integer)
+  to service_role;
 
 create or replace function public.update_event_settings(
   p_event_id uuid,
@@ -208,6 +317,10 @@ alter table public.event_secrets enable row level security;
 alter table public.song_requests enable row level security;
 alter table public.request_private enable row level security;
 alter table public.request_votes enable row level security;
+alter table public.rate_limits enable row level security;
+
+revoke all on public.rate_limits from public, anon, authenticated;
+grant select, insert, update, delete on public.rate_limits to service_role;
 
 drop policy if exists "Public can read public event details" on public.events;
 create policy "Public can read public event details"
@@ -228,10 +341,20 @@ drop policy if exists "Guests can read visible requests" on public.song_requests
 create policy "Guests can read visible requests"
   on public.song_requests for select to anon, authenticated
   using (
-    status <> 'rejected'
+    status in ('approved', 'playing', 'played')
     and exists (
       select 1 from public.events
       where events.id = song_requests.event_id and events.is_public = true
+    )
+  );
+
+drop policy if exists "Owners can read requests for their events" on public.song_requests;
+create policy "Owners can read requests for their events"
+  on public.song_requests for select to authenticated
+  using (
+    exists (
+      select 1 from public.events
+      where events.id = song_requests.event_id and events.owner_id = auth.uid()
     )
   );
 
@@ -244,5 +367,24 @@ grant select (id, event_id, title, artist, note, requester, status, vote_count,
   on public.song_requests to anon, authenticated;
 
 -- Realtime listens to this table; guest clients only have SELECT access.
-alter publication supabase_realtime add table song_requests;
-alter publication supabase_realtime add table events;
+do $$
+begin
+  if not exists (
+    select 1 from pg_publication_tables
+    where pubname = 'supabase_realtime'
+      and schemaname = 'public'
+      and tablename = 'song_requests'
+  ) then
+    alter publication supabase_realtime add table public.song_requests;
+  end if;
+
+  if not exists (
+    select 1 from pg_publication_tables
+    where pubname = 'supabase_realtime'
+      and schemaname = 'public'
+      and tablename = 'events'
+  ) then
+    alter publication supabase_realtime add table public.events;
+  end if;
+end;
+$$;

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/server/event-access";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { enforceRateLimit } from "@/lib/server/rate-limit";
 
 const emptyProfile = { artistName: "", instagram: "", facebook: "" };
 
@@ -33,6 +34,9 @@ export async function GET() {
 export async function PUT(request: Request) {
   const user = await getAuthenticatedUser();
   if (!user) return NextResponse.json({ error: "Inicia sesión para guardar tu perfil." }, { status: 401 });
+  if (!(await enforceRateLimit(`profile:${user.id}`, 30))) {
+    return NextResponse.json({ error: "Demasiados intentos. Prueba en un minuto." }, { status: 429 });
+  }
 
   const body: unknown = await request.json().catch(() => null);
   if (!body || typeof body !== "object") {

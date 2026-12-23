@@ -1,10 +1,14 @@
 import { NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { isEventManager } from "@/lib/server/event-access";
-import { hashSecret } from "@/lib/server/security";
+import { clientIp, hashSecret } from "@/lib/server/security";
+import { enforceRateLimit } from "@/lib/server/rate-limit";
 
 export async function POST(request: Request, { params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;
+  if (!(await enforceRateLimit(`manage-event:${slug}:${clientIp(request)}`, 120))) {
+    return NextResponse.json({ error: "Demasiados cambios seguidos. Espera un momento." }, { status: 429 });
+  }
   if (!(await isEventManager(slug, request))) {
     return NextResponse.json({ error: "Acceso de anfitrión no válido." }, { status: 401 });
   }

@@ -219,16 +219,17 @@ export function Dashboard({ userEmail }: { userEmail: string }) {
     };
   }, [loadEvent, loadMyEvents, loadProfile]);
 
+  const currentEventId = event?.id;
   useEffect(() => {
-    if (!event) return;
+    if (!currentEventId) return;
     const supabase = getSupabaseBrowserClient();
     const channel = supabase
-      .channel(`event:${event.id}`, { config: { presence: { key: `host:${getDeviceId()}` } } })
+      .channel(`event:${currentEventId}`, { config: { presence: { key: `host:${getDeviceId()}` } } })
       .on("postgres_changes", {
         event: "*",
         schema: "public",
         table: "song_requests",
-        filter: `event_id=eq.${event.id}`,
+        filter: `event_id=eq.${currentEventId}`,
       }, (payload) => {
         if (payload.eventType === "DELETE") {
           setRequests((current) => current.filter((item) => item.id !== (payload.old as { id: string }).id));
@@ -244,7 +245,7 @@ export function Dashboard({ userEmail }: { userEmail: string }) {
         event: "UPDATE",
         schema: "public",
         table: "events",
-        filter: `id=eq.${event.id}`,
+        filter: `id=eq.${currentEventId}`,
       }, (payload) => {
         const row = payload.new as Partial<EventRecord>;
         setEvent((current) => current ? { ...current, ...row } : current);
@@ -265,7 +266,7 @@ export function Dashboard({ userEmail }: { userEmail: string }) {
       setConnected(false);
       void supabase.removeChannel(channel);
     };
-  }, [event]);
+  }, [currentEventId]);
 
   const filteredRequests = useMemo(() => sortedQueue(requests).filter((item) => {
     const search = `${item.title} ${item.artist} ${item.requester}`.toLocaleLowerCase();

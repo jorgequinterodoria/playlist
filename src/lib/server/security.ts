@@ -21,6 +21,13 @@ export function hashDevice(value: string, scope: string) {
   return createHmac("sha256", secret).update(`${scope}:${value}`).digest("hex");
 }
 
+export function verifySecret(value: string, expectedHash: string | null | undefined) {
+  if (!expectedHash || !/^[0-9a-f]{64}$/i.test(expectedHash)) return false;
+  const actual = Buffer.from(hashSecret(value), "hex");
+  const expected = Buffer.from(expectedHash, "hex");
+  return actual.length === expected.length && timingSafeEqual(actual, expected);
+}
+
 export async function isEventHost(slug: string, hostKey: string | null) {
   if (!hostKey) return false;
   const admin = createAdminClient();
@@ -32,23 +39,20 @@ export async function isEventHost(slug: string, hostKey: string | null) {
     .eq("event_id", event.id)
     .maybeSingle();
   if (!secret?.host_key_hash) return false;
-  const actual = Buffer.from(hashSecret(hostKey), "hex");
-  const expected = Buffer.from(secret.host_key_hash, "hex");
-  return actual.length === expected.length && timingSafeEqual(actual, expected);
+  return verifySecret(hostKey, secret.host_key_hash);
 }
 
 export function requestHostKey(request: Request) {
   const authorization = request.headers.get("authorization");
-  return authorization?.startsWith("Bearer ") ? authorization.slice(7) : null;
+  return authorization?.startsWith("Bearer ") ? authorization.slice(7) || null : null;
 }
 
-export function clientDevice(request: Request, bodyDeviceId: unknown) {
-  if (typeof bodyDeviceId === "string" && bodyDeviceId.length >= 16 && bodyDeviceId.length <= 128) {
-    return bodyDeviceId;
-  }
+export function clientIp(request: Request) {
   const forwardedFor = request.headers.get("x-forwarded-for");
-  const ip = forwardedFor?.split(",")[0]?.trim() || "unknown";
-  return `fallback:${ip}`;
+  const first = forwardedFor?.split(",")[0]?.trim();
+  const realIp = request.headers.get("x-real-ip")?.trim();
+  const value = first || realIp || "unknown";
+  return value.slice(0, 64);
 }
 
 export function slugify(value: string) {
@@ -59,4 +63,10 @@ export function slugify(value: string) {
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "")
     .slice(0, 54);
+}
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function isUuid(value: string) {
+  return UUID_PATTERN.test(value);
 }

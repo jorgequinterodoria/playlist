@@ -6,7 +6,7 @@ import Image from "next/image";
 import { ArrowLeft, ArrowUp, Check, ChevronRight, CircleHelp, Headphones, LoaderCircle, Music2, Search, Send, Sparkles, X } from "lucide-react";
 import { Brand } from "@/components/brand";
 import { RequestStatusPill } from "@/components/request-status";
-import { getDeviceId, rememberVote, useVotedRequestIds } from "@/lib/client/device";
+import { createClientId, getDeviceId, rememberVote, useVotedRequestIds } from "@/lib/client/device";
 import { getSupabaseBrowserClient } from "@/lib/supabase/browser";
 import type { EventRecord, EventResponse, SongRequest } from "@/lib/types";
 
@@ -38,6 +38,7 @@ export function GuestExperience({ slug }: { slug: string }) {
   const [sending, setSending] = useState(false);
   const [votingId, setVotingId] = useState<string | null>(null);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const [connected, setConnected] = useState(false);
   const [onlineCount, setOnlineCount] = useState(0);
   const [showManual, setShowManual] = useState(false);
@@ -59,16 +60,17 @@ export function GuestExperience({ slug }: { slug: string }) {
     return () => window.clearTimeout(timer);
   }, [refresh]);
 
+  const eventId = event?.id;
   useEffect(() => {
-    if (!event || !deviceId) return;
+    if (!eventId || !deviceId) return;
     const supabase = getSupabaseBrowserClient();
     const channel = supabase
-      .channel(`event:${event.id}`, { config: { presence: { key: deviceId } } })
+      .channel(`event:${eventId}`, { config: { presence: { key: deviceId } } })
       .on("postgres_changes", {
         event: "*",
         schema: "public",
         table: "song_requests",
-        filter: `event_id=eq.${event.id}`,
+        filter: `event_id=eq.${eventId}`,
       }, (payload) => {
         if (payload.eventType === "DELETE") {
           setRequests((current) => current.filter((item) => item.id !== (payload.old as { id: string }).id));
@@ -76,7 +78,9 @@ export function GuestExperience({ slug }: { slug: string }) {
         }
         const row = payload.new as SongRequest;
         setRequests((current) => {
-          if (row.status === "rejected") return current.filter((item) => item.id !== row.id);
+          if (row.status === "pending" || row.status === "rejected") {
+            return current.filter((item) => item.id !== row.id);
+          }
           const exists = current.some((item) => item.id === row.id);
           return exists ? current.map((item) => item.id === row.id ? row : item) : [row, ...current];
         });
@@ -85,7 +89,7 @@ export function GuestExperience({ slug }: { slug: string }) {
         event: "UPDATE",
         schema: "public",
         table: "events",
-        filter: `id=eq.${event.id}`,
+        filter: `id=eq.${eventId}`,
       }, (payload) => {
         const row = payload.new as Partial<EventRecord>;
         if (typeof row.is_paused === "boolean") {
@@ -106,7 +110,7 @@ export function GuestExperience({ slug }: { slug: string }) {
       setConnected(false);
       void supabase.removeChannel(channel);
     };
-  }, [event, deviceId]);
+  }, [eventId, deviceId]);
 
   useEffect(() => {
     const term = query.trim();
@@ -148,10 +152,11 @@ export function GuestExperience({ slug }: { slug: string }) {
 
   async function submitRequest(eventForm: React.FormEvent<HTMLFormElement>) {
     eventForm.preventDefault();
-    if (!title.trim() || !deviceId || sending) return;
+    if (!title.trim() || sending) return;
     setSending(true);
     setError("");
-    const temporaryId = `temp-${crypto.randomUUID()}`;
+    setNotice("");
+    const temporaryId = `temp-${createClientId()}`;
     const optimistic: SongRequest = {
       id: temporaryId,
       event_id: event?.id ?? "",
@@ -169,14 +174,19 @@ export function GuestExperience({ slug }: { slug: string }) {
       const response = await fetch(`/api/events/${encodeURIComponent(slug)}/requests`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ title: optimistic.title, artist: optimistic.artist, note: optimistic.note, requester: optimistic.requester, pin, deviceId }),
+        body: JSON.stringify({ title: optimistic.title, artist: optimistic.artist, note: optimistic.note, requester: optimistic.requester, pin }),
       });
       const payload = (await response.json()) as { request?: SongRequest; error?: string };
       if (!response.ok || !payload.request) throw new Error(payload.error ?? "No se pudo enviar el pedido.");
+      const createdRequest = payload.request;
       setRequests((current) => {
-        const withoutTemporary = current.filter((item) => item.id !== temporaryId && item.id !== payload.request!.id);
-        return [payload.request!, ...withoutTemporary];
+        const withoutTemporary = current.filter((item) => item.id !== temporaryId);
+        if (createdRequest.status === "pending") return withoutTemporary;
+        return [createdRequest, ...withoutTemporary.filter((item) => item.id !== createdRequest.id)];
       });
+      if (createdRequest.status === "pending") {
+        setNotice("Pedido enviado. El DJ lo revisará antes de añadirlo a la cola.");
+      }
       setTitle("");
       setArtist("");
       setNote("");
@@ -200,8 +210,6 @@ export function GuestExperience({ slug }: { slug: string }) {
     try {
       const response = await fetch(`/api/events/${encodeURIComponent(slug)}/requests/${songRequest.id}/vote`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ deviceId }),
       });
       const payload = (await response.json()) as { error?: string };
       if (!response.ok) throw new Error(payload.error ?? "No se pudo guardar el voto.");
@@ -300,6 +308,7 @@ export function GuestExperience({ slug }: { slug: string }) {
           </section>
         )}
 
+        {notice && <div role="status" className="mt-4 flex items-start justify-between gap-3 rounded-2xl border border-[#cfe0a8] bg-[#f4f9e6] px-4 py-3 text-sm text-[#4d6526]">{notice}<button onClick={() => setNotice("")} aria-label="Cerrar aviso"><X size={16} /></button></div>}
         {error && <div role="alert" className="mt-4 flex items-start justify-between gap-3 rounded-2xl border border-[#f0caca] bg-[#fff3f1] px-4 py-3 text-sm text-[#a14337]">{error}<button onClick={() => setError("")} aria-label="Cerrar error"><X size={16} /></button></div>}
 
         <section className="mt-7">

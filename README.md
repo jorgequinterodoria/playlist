@@ -14,12 +14,12 @@ Aplicación para pedir canciones durante eventos: Next.js App Router, TypeScript
    npm run dev
    ```
 
-5. Habilita **Email** en **Authentication → Providers** de Supabase. El registro del DJ crea la cuenta confirmada desde el servidor y luego inicia sesión automáticamente, sin requerir confirmación por correo. Como no se verifica la propiedad del email, el usuario puede registrarse con una dirección a la que no tiene acceso.
+5. Habilita **Email** en **Authentication → Providers** de Supabase. El registro usa el flujo estándar de Supabase Auth con verificación por correo: tras crear la cuenta, el usuario recibe un enlace de confirmación que lo lleva a `/auth/callback` y luego inicia sesión. Configura en **Authentication → URL Configuration → Redirect URLs** tanto `http://localhost:3000/auth/callback` como `${NEXT_PUBLIC_APP_URL}/auth/callback` en producción. Si tu proyecto tiene desactivada la confirmación por correo, Supabase iniciará sesión directamente tras el registro. Opcionalmente, añade `NEXT_PUBLIC_TURNSTILE_SITE_KEY` y configura el secreto de Cloudflare Turnstile en **Authentication → Attack Protection** para proteger el registro con CAPTCHA.
 6. Abre `http://localhost:3000/dashboard` o `http://localhost:3000/login` para registrarte o iniciar sesión.
 7. Crea eventos después de iniciar sesión. Se guardarán vinculados a tu usuario y aparecerán en **Mis eventos** al volver a entrar. La llave privada de anfitrión sigue disponible como acceso alternativo para eventos antiguos o recuperación.
 8. En **Perfil**, guarda tu nombre artístico y tus enlaces de Instagram/Facebook. En cada evento, **Afiche PNG** descarga la plantilla con el QR del evento y solo los datos de perfil que hayas completado; **QR SVG** descarga el código sin el afiche.
 
-Si ya tenías una base de datos configurada, vuelve a ejecutar `schema.sql` para crear la tabla de perfiles del DJ y la función segura que permite actualizar los ajustes de eventos existentes.
+Si ya tenías una base de datos configurada, vuelve a ejecutar `schema.sql` para crear la tabla de perfiles del DJ, la tabla `rate_limits` del limitador compartido, la función transaccional `create_event`, las funciones de rate limit y las políticas RLS actualizadas (los invitados solo leen pedidos aprobados/sonando/reproducidos y el propietario lee todos los de sus eventos). El script es idempotente.
 
 ## Realtime de Supabase
 
@@ -29,7 +29,7 @@ El SQL agrega `public.song_requests` a `supabase_realtime` con:
 ALTER PUBLICATION supabase_realtime ADD TABLE song_requests;
 ```
 
-Si tu proyecto ya tenía esa tabla publicada, el último comando puede avisar que ya existe; en ese caso, omítelo. También puedes verificar/activar la tabla desde **Database → Publications → supabase_realtime** en el Dashboard de Supabase, habilitando `song_requests`. Las políticas RLS dejan lectura pública solo de pedidos visibles de eventos públicos; las escrituras las hacen los Route Handlers con la service role key, después de validar límites y llave de anfitrión.
+Si tu proyecto ya tenía esa tabla publicada, el script lo detecta y no intenta añadirla dos veces. También puedes verificar/activar la tabla desde **Database → Publications → supabase_realtime** en el Dashboard de Supabase. Las políticas RLS dejan lectura pública solo de pedidos visibles (`approved`, `playing`, `played`) de eventos públicos, y lectura completa al propietario de sus propios eventos; las escrituras las hacen los Route Handlers con la service role key, después de validar límites, PIN y llave de anfitrión.
 
 El navegador crea un canal por evento y suscribe `INSERT`, `UPDATE` y `DELETE` de `song_requests` con filtro por `event_id`; también escucha `UPDATE` en `events` para reflejar pausas en vivo. El cleanup de cada efecto llama a `removeChannel`, de modo que React Strict Mode no deja listeners activos duplicados. El mismo canal usa Presence para estimar invitados conectados. El SQL publica ambas tablas; si alguna ya estaba publicada, omite su correspondiente `ALTER PUBLICATION`.
 
@@ -40,26 +40,27 @@ public/
   request-poster-template.png   plantilla para descargar el afiche con QR
 src/
   app/
-    api/auth/signup/           creación de cuentas confirmadas para el acceso directo
     api/events/                 creación y lectura del evento
     api/profile/                lectura y actualización del perfil del DJ
     api/events/[slug]/          lectura pública, cola, votos y gestión
     api/search/                 proxy de iTunes Search
     dashboard/                  panel autenticado del anfitrión/DJ
     login/                      registro e inicio de sesión por email y contraseña
-    auth/callback/              callback de autenticación de Supabase
+    auth/callback/              callback de verificación de Supabase Auth
     e/[slug]/                   experiencia móvil del invitado
   components/                   dashboard, QR, estados y vista invitado
   lib/
     client/                     id de dispositivo y votos locales
-    server/                     hashes, autorización y rate limit
+    server/                     hashes, autorización, cookie de dispositivo y rate limit
     supabase/                   cliente público y cliente server-side
 schema.sql                      esquema, propiedad de eventos, RLS y triggers
 ```
 
 La service role key solo se usa en servidor. Los hashes de PIN/anfitrión y los identificadores seudónimos de dispositivo se guardan en tablas privadas sin políticas de lectura pública. El cliente de navegador y el helper de servidor usan `@supabase/ssr`; `src/proxy.ts` renueva sesiones en navegación de páginas (Next.js 16 denomina `proxy` al punto de entrada que antes se llamaba `middleware`). La búsqueda usa el endpoint del servidor para evitar CORS y no necesita una API key.
 
-El límite de frecuencia en memoria sirve como protección básica por instancia. Para despliegues con varias instancias/serverless, añade un rate limiter compartido (por ejemplo Redis) para límites por IP; los topes de pedidos por dispositivo y los votos únicos también se validan en Postgres.
+Los invitados se identifican mediante una cookie `HttpOnly` firmada con HMAC (`rl_device`) emitida por el servidor; el `deviceId` del cliente ya no se confía para cuotas de pedidos, votos únicos ni rate limits. El limitador de frecuencia usa funciones atómicas en Postgres (`consume_rate_limit` / `check_rate_limit`) con claves hasheadas, por lo que funciona entre instancias serverless; si las funciones no están disponibles hace fallback al limitador en memoria. Los límites por IP usan `x-forwarded-for`/`x-real-ip`, así que despliega detrás de un proxy de confianza (Vercel/Netlify los establecen). La cabecera `next.config.ts` aplica CSP, HSTS, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy` y `X-Content-Type-Options`.
+
+El límite de intentos de PIN es independiente por IP y dispositivo. Para producción se recomienda configurar Turnstile en el registro y valorar un CAPTCHA o rate limit más estricto en los endpoints públicos si el evento es de gran tamaño.
 
 ## Despliegue
 
@@ -69,7 +70,7 @@ El límite de frecuencia en memoria sirve como protección básica por instancia
 4. En Supabase, comprueba que la tabla `song_requests` está en la publicación Realtime y que RLS sigue activado.
 5. Comparte el QR PNG/SVG generado en el panel o imprime el enlace `/e/<slug>`.
 
-Para Netlify, [`netlify.toml`](./netlify.toml) excluye del secrets scan solo `NEXT_PUBLIC_SUPABASE_URL` y `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, porque ambas son públicas y se incluyen intencionalmente en el cliente. `SUPABASE_SERVICE_ROLE_KEY` y `APP_SECRET` siguen bajo escaneo y no deben añadirse a la lista de exclusión.
+Para Netlify, [`netlify.toml`](./netlify.toml) excluye del secrets scan solo `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` y `NEXT_PUBLIC_TURNSTILE_SITE_KEY`, porque son públicas y se incluyen intencionalmente en el cliente. `SUPABASE_SERVICE_ROLE_KEY` y `APP_SECRET` siguen bajo escaneo y no deben añadirse a la lista de exclusión.
 
 ## Prueba de concurrencia manual
 
