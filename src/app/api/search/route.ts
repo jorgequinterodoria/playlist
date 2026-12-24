@@ -3,7 +3,22 @@ import { clientIp } from "@/lib/server/security";
 import { enforceRateLimit } from "@/lib/server/rate-limit";
 import { attachDeviceCookie, resolveDevice } from "@/lib/server/device";
 import { logServerError, logServerWarn } from "@/lib/server/logger";
-import { mapItunesTrack, type ItunesApiTrack } from "@/lib/itunes";
+import { explicitLookupArtistIds, mapItunesTrack, resolveExplicitTracks, type ItunesApiTrack } from "@/lib/itunes";
+
+async function lookupExplicitTracks(artistIds: number[]) {
+  const lookupUrl = new URL("https://itunes.apple.com/lookup");
+  lookupUrl.searchParams.set("id", artistIds.join(","));
+  lookupUrl.searchParams.set("entity", "song");
+  lookupUrl.searchParams.set("limit", "200");
+  lookupUrl.searchParams.set("country", "US");
+  const response = await fetch(lookupUrl, { next: { revalidate: 3600 } });
+  if (!response.ok) {
+    logServerWarn("search.itunes.lookup", "iTunes lookup failed", { status: response.status });
+    return [];
+  }
+  const payload = (await response.json()) as { results?: ItunesApiTrack[] };
+  return payload.results ?? [];
+}
 
 export async function GET(request: Request) {
   const identity = resolveDevice(request);
@@ -33,7 +48,19 @@ export async function GET(request: Request) {
       return reply({ error: "La búsqueda de canciones no está disponible." }, { status: 502 });
     }
     const payload = (await response.json()) as { results?: ItunesApiTrack[] };
-    const tracks = (payload.results ?? []).map(mapItunesTrack);
+    let results = payload.results ?? [];
+    const artistIds = explicitLookupArtistIds(results);
+    if (artistIds.length > 0) {
+      try {
+        const lookupTracks = await lookupExplicitTracks(artistIds);
+        results = resolveExplicitTracks(results, lookupTracks);
+      } catch (error) {
+        logServerWarn("search.itunes.lookup", "iTunes lookup request failed", {
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+    const tracks = results.map(mapItunesTrack);
     return reply({ tracks });
   } catch (error) {
     logServerError("search.itunes", "iTunes search request failed", error);
