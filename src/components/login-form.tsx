@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, LoaderCircle, LogIn, Mail, Radio, UserPlus } from "lucide-react";
@@ -8,8 +8,28 @@ import { Brand } from "@/components/brand";
 import { TurnstileWidget } from "@/components/turnstile-widget";
 import { getSupabaseBrowserClient } from "@/lib/supabase/browser";
 import { authErrorMessage } from "@/lib/auth-messages";
+import type { SignupCapacity } from "@/lib/signup-limit";
 
 const TURNSTILE_SITE_KEY = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY ?? "";
+
+async function fetchSignupCapacity(): Promise<SignupCapacity | null> {
+  try {
+    const response = await fetch("/api/auth/capacity", { cache: "no-store" });
+    if (!response.ok) return null;
+    const payload = (await response.json()) as Partial<SignupCapacity>;
+    if (
+      typeof payload.open !== "boolean" ||
+      typeof payload.remaining !== "number" ||
+      typeof payload.limit !== "number" ||
+      typeof payload.used !== "number"
+    ) {
+      return null;
+    }
+    return payload as SignupCapacity;
+  } catch {
+    return null;
+  }
+}
 
 export function LoginForm() {
   const router = useRouter();
@@ -21,6 +41,19 @@ export function LoginForm() {
   const [signupSent, setSignupSent] = useState(false);
   const [captchaToken, setCaptchaToken] = useState("");
   const [captchaReset, setCaptchaReset] = useState(0);
+  const [capacity, setCapacity] = useState<SignupCapacity | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetchSignupCapacity().then((next) => {
+      if (!cancelled && next) setCapacity(next);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const signupClosed = mode === "signup" && capacity?.open === false;
 
   function switchMode(nextMode: "login" | "signup") {
     setMode(nextMode);
@@ -39,6 +72,15 @@ export function LoginForm() {
       if (mode === "signup") {
         if (TURNSTILE_SITE_KEY && !captchaToken) {
           throw new Error("Completa la verificación antibots para continuar.");
+        }
+        const latestCapacity = await fetchSignupCapacity();
+        if (latestCapacity) {
+          setCapacity(latestCapacity);
+          if (!latestCapacity.open) {
+            throw new Error(
+              `El registro está cerrado: ya se ocuparon los ${latestCapacity.limit} lugares para DJs.`,
+            );
+          }
         }
         const { data, error: signUpError } = await supabase.auth.signUp({
           email: email.trim(),
@@ -60,6 +102,9 @@ export function LoginForm() {
         if (!data.session) {
           setSignupSent(true);
           setPassword("");
+          void fetchSignupCapacity().then((next) => {
+            if (next) setCapacity(next);
+          });
           return;
         }
         router.replace("/dashboard");
@@ -109,6 +154,18 @@ export function LoginForm() {
               <p className="mt-2 text-sm leading-6 text-muted">
                 {mode === "login" ? "Inicia sesión para administrar tus eventos." : "Regístrate para crear y guardar tus eventos. Te enviaremos un correo de confirmación."}
               </p>
+              {mode === "signup" && capacity && (
+                capacity.open ? (
+                  <p className="mt-3 inline-flex items-center gap-2 rounded-full bg-[#f4f9e6] px-3 py-1.5 text-[11px] font-medium text-[#3f541e]">
+                    <span className="live-dot" aria-hidden="true" />
+                    Beta limitada: quedan {capacity.remaining} de {capacity.limit} lugares para DJs
+                  </p>
+                ) : (
+                  <p role="status" aria-live="polite" className="mt-3 rounded-xl border border-[#ead5aa] bg-[#fff8e9] px-3 py-2 text-xs leading-5 text-[#6d4b16]">
+                    Registro cerrado por ahora: ya se ocuparon los {capacity.limit} lugares para DJs. Si ya tienes cuenta, inicia sesión.
+                  </p>
+                )
+              )}
               <div className="mt-6 flex gap-2 rounded-xl bg-cloud p-1">
                 <button type="button" onClick={() => switchMode("login")} aria-pressed={mode === "login"} className={`flex-1 rounded-lg px-3 py-2 text-sm font-medium ${mode === "login" ? "bg-white text-ink shadow-sm" : "text-muted"}`}>Iniciar sesión</button>
                 <button type="button" onClick={() => switchMode("signup")} aria-pressed={mode === "signup"} className={`flex-1 rounded-lg px-3 py-2 text-sm font-medium ${mode === "signup" ? "bg-white text-ink shadow-sm" : "text-muted"}`}>Crear cuenta</button>
@@ -126,9 +183,9 @@ export function LoginForm() {
                   </div>
                 )}
                 {error && <p role="alert" aria-live="assertive" className="rounded-xl bg-[#fff3f1] px-3 py-2 text-xs text-[#a14337]">{error}</p>}
-                <button disabled={submitting} className="button-primary w-full py-3">
+                <button disabled={submitting || signupClosed} className="button-primary w-full py-3">
                   {submitting ? <LoaderCircle size={16} className="animate-spin" /> : mode === "login" ? <LogIn size={16} /> : <UserPlus size={16} />}
-                  {submitting ? "Un momento..." : mode === "login" ? "Iniciar sesión" : "Crear cuenta"}
+                  {submitting ? "Un momento..." : mode === "login" ? "Iniciar sesión" : signupClosed ? "Registro cerrado" : "Crear cuenta"}
                 </button>
               </form>
             </section>

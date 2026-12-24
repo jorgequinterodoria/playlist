@@ -427,6 +427,31 @@ grant select (id, event_id, title, artist, note, requester, status, vote_count,
   is_explicit, created_at, updated_at, normalized_title, normalized_artist)
   on public.song_requests to anon, authenticated;
 
+-- Beta signup cap: allow the owner account plus 20 additional DJ accounts (21 total).
+-- Keep 21 in sync with SIGNUP_EXTRA_USERS in the app (1 owner + extra DJs).
+create or replace function public.enforce_signup_limit()
+returns trigger
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+begin
+  -- Serialize concurrent signups so two last-slot requests cannot both pass.
+  perform pg_advisory_xact_lock(hashtext('requestlive_signup_limit'));
+  if (select count(*) from auth.users) >= 21 then
+    raise exception 'signup_limit_reached' using errcode = 'P0001';
+  end if;
+  return new;
+end;
+$$;
+
+revoke all on function public.enforce_signup_limit() from public, anon, authenticated;
+
+drop trigger if exists enforce_signup_limit on auth.users;
+create trigger enforce_signup_limit
+before insert on auth.users
+for each row execute function public.enforce_signup_limit();
+
 -- Realtime listens to this table; guest clients only have SELECT access.
 do $$
 begin

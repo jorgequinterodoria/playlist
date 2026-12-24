@@ -21,6 +21,20 @@ test.describe("páginas públicas", () => {
     await expect(page.getByLabel("Contraseña")).toBeVisible();
   });
 
+  test("el registro muestra que está cerrado cuando se agotan los lugares", async ({ page }) => {
+    await page.route("**/api/auth/capacity", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ limit: 20, used: 20, remaining: 0, open: false }),
+      });
+    });
+    await page.goto("/login");
+    await page.getByRole("button", { name: "Crear cuenta" }).first().click();
+    await expect(page.getByText(/Registro cerrado por ahora/)).toBeVisible();
+    await expect(page.getByRole("button", { name: "Registro cerrado" })).toBeDisabled();
+  });
+
   test("las respuestas incluyen cabeceras de seguridad y robots.txt bloquea rutas privadas", async ({ request }) => {
     const pageResponse = await request.get("/");
     expect(pageResponse.ok()).toBe(true);

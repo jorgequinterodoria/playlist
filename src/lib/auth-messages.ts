@@ -19,6 +19,12 @@ export function authErrorMessage(error: { message?: string; code?: string }) {
   if (code === "signup_disabled") {
     return "El registro está deshabilitado temporalmente.";
   }
+  if (code === "signup_limit_reached" || /signup_limit_reached/i.test(message)) {
+    return "El registro está cerrado: ya se alcanzó el límite de DJs.";
+  }
+  if (/database error saving new user/i.test(message)) {
+    return "No pudimos crear la cuenta. Puede que ya se haya llenado el cupo de DJs; si ya tienes cuenta, inicia sesión.";
+  }
   if (code === "email_exists" || code === "user_already_exists" || /already registered/i.test(message)) {
     return "Ya existe una cuenta con ese correo. Inicia sesión.";
   }
