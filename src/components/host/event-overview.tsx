@@ -1,4 +1,5 @@
 import { Check, Clock3, Disc3, Headphones, Music2, Radio } from "lucide-react";
+import { ExplicitBadge } from "@/components/explicit-badge";
 import type { SongRequest } from "@/lib/types";
 
 type EventOverviewProps = {
@@ -35,7 +36,11 @@ export function EventOverview({ requests, onlineCount, onFinishPlaying }: EventO
           <span className="grid size-9 place-items-center rounded-xl bg-white/10 text-lime" aria-hidden="true"><Disc3 size={19} className="animate-[spin_8s_linear_infinite]" /></span>
           <div className="min-w-0 flex-1">
             <p className="text-[9px] uppercase tracking-[.16em] text-white/70">Sonando ahora</p>
-            <p className="truncate text-sm font-medium">{playingRequest.title} <span className="font-normal text-white/70">· {playingRequest.artist}</span></p>
+            <p className="flex min-w-0 items-center gap-1.5 text-sm font-medium">
+              <span className="truncate">{playingRequest.title}</span>
+              {playingRequest.is_explicit && <ExplicitBadge inverted />}
+              <span className="truncate font-normal text-white/70">· {playingRequest.artist}</span>
+            </p>
           </div>
           <button type="button" onClick={() => onFinishPlaying(playingRequest)} className="button-on-dark"><Check size={14} aria-hidden="true" /> Terminó</button>
         </section>

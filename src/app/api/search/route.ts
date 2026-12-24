@@ -3,6 +3,7 @@ import { clientIp } from "@/lib/server/security";
 import { enforceRateLimit } from "@/lib/server/rate-limit";
 import { attachDeviceCookie, resolveDevice } from "@/lib/server/device";
 import { logServerError, logServerWarn } from "@/lib/server/logger";
+import { mapItunesTrack, type ItunesApiTrack } from "@/lib/itunes";
 
 export async function GET(request: Request) {
   const identity = resolveDevice(request);
@@ -31,24 +32,8 @@ export async function GET(request: Request) {
       logServerWarn("search.itunes", "iTunes search failed", { status: response.status });
       return reply({ error: "La búsqueda de canciones no está disponible." }, { status: 502 });
     }
-    const payload = (await response.json()) as {
-      results?: Array<{
-        trackId: number;
-        trackName: string;
-        artistName: string;
-        collectionName?: string;
-        artworkUrl100?: string;
-        previewUrl?: string;
-      }>;
-    };
-    const tracks = (payload.results ?? []).map((track) => ({
-      id: track.trackId,
-      title: track.trackName,
-      artist: track.artistName,
-      album: track.collectionName ?? "",
-      artwork: track.artworkUrl100 ?? "",
-      preview: track.previewUrl ?? "",
-    }));
+    const payload = (await response.json()) as { results?: ItunesApiTrack[] };
+    const tracks = (payload.results ?? []).map(mapItunesTrack);
     return reply({ tracks });
   } catch (error) {
     logServerError("search.itunes", "iTunes search request failed", error);

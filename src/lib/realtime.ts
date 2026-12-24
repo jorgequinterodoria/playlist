@@ -41,6 +41,7 @@ function parseRequestRow(value: Partial<SongRequest> | null | undefined): SongRe
     requester: typeof value.requester === "string" ? value.requester : "Invitado",
     status: value.status as RequestStatus,
     vote_count: typeof value.vote_count === "number" ? value.vote_count : 0,
+    is_explicit: value.is_explicit === true,
     created_at: typeof value.created_at === "string" ? value.created_at : new Date().toISOString(),
     updated_at: typeof value.updated_at === "string" ? value.updated_at : new Date().toISOString(),
   };

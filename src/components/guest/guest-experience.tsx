@@ -58,6 +58,7 @@ export function GuestExperience({
       requester: input.requester.trim() || "Invitado",
       status: event.approval_mode ? "pending" : "approved",
       vote_count: 0,
+      is_explicit: input.isExplicit,
       created_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
     };
@@ -71,6 +72,7 @@ export function GuestExperience({
           artist: optimistic.artist,
           note: optimistic.note,
           requester: optimistic.requester,
+          isExplicit: optimistic.is_explicit,
           pin: input.pin,
         }),
       });

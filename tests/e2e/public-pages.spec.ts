@@ -26,6 +26,7 @@ test.describe("páginas públicas", () => {
     expect(pageResponse.ok()).toBe(true);
     const headers = pageResponse.headers();
     expect(headers["content-security-policy"]).toContain("frame-ancestors 'none'");
+    expect(headers["content-security-policy"]).toContain("https://*.itunes.apple.com");
     expect(headers["x-content-type-options"]).toBe("nosniff");
     expect(headers["x-frame-options"]).toBe("DENY");
     expect(headers["referrer-policy"]).toBe("strict-origin-when-cross-origin");

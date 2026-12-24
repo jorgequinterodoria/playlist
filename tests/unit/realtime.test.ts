@@ -29,6 +29,7 @@ function song(overrides: Partial<SongRequest> & { id: string }): SongRequest {
     requester: "Invitado",
     status: "approved",
     vote_count: 0,
+    is_explicit: false,
     created_at: "2026-01-01T00:00:00.000Z",
     updated_at: "2026-01-01T00:00:00.000Z",
     ...overrides,
@@ -86,6 +87,20 @@ describe("applyHostRequestChange", () => {
   it("ignores incomplete realtime rows", () => {
     const current = [song({ id: "one" })];
     expect(applyHostRequestChange(current, { eventType: "INSERT", new: { id: "broken" } })).toBe(current);
+  });
+
+  it("preserves the explicit flag and defaults legacy rows to false", () => {
+    const explicit = applyHostRequestChange([], {
+      eventType: "INSERT",
+      new: song({ id: "explicit-1", is_explicit: true }),
+    });
+    expect(explicit[0].is_explicit).toBe(true);
+
+    const legacy = applyHostRequestChange([], {
+      eventType: "INSERT",
+      new: { ...song({ id: "legacy-1" }), is_explicit: undefined },
+    });
+    expect(legacy[0].is_explicit).toBe(false);
   });
 });
 

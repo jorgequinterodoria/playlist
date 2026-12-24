@@ -27,6 +27,7 @@ export type SongRequest = {
   requester: string;
   status: RequestStatus;
   vote_count: number;
+  is_explicit: boolean;
   created_at: string;
   updated_at: string;
 };

@@ -4,7 +4,7 @@ import type { EventRecord, SongRequest } from "@/lib/types";
 export const EVENT_PUBLIC_COLUMNS =
   "id, name, starts_at, slug, request_limit, approval_mode, is_paused, is_public, pin_required, created_at";
 export const REQUEST_PUBLIC_COLUMNS =
-  "id, event_id, title, artist, note, requester, status, vote_count, created_at, updated_at";
+  "id, event_id, title, artist, note, requester, status, vote_count, is_explicit, created_at, updated_at";
 
 const ACTIVE_GUEST_STATUSES = ["approved", "playing"];
 const ACTIVE_HOST_STATUSES = ["pending", "approved", "playing"];

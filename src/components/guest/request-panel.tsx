@@ -1,12 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
-import { ChevronRight, Headphones, LoaderCircle, Music2, Search, Send, Sparkles, X } from "lucide-react";
+import { ChevronRight, Headphones, LoaderCircle, Music2, Pause, Play, Search, Send, Sparkles, X } from "lucide-react";
+import { ExplicitBadge } from "@/components/explicit-badge";
 import { readJson } from "@/lib/client/http";
+import type { SearchTrack } from "@/lib/itunes";
 import type { EventRecord, RequestStatus } from "@/lib/types";
-
-type Track = { id: number; title: string; artist: string; album: string; artwork: string };
 
 export type RequestFormInput = {
   title: string;
@@ -14,6 +14,7 @@ export type RequestFormInput = {
   note: string;
   requester: string;
   pin: string;
+  isExplicit: boolean;
 };
 
 export type RequestSubmitResult = {
@@ -27,19 +28,171 @@ type RequestPanelProps = {
   onSubmit: (input: RequestFormInput) => Promise<RequestSubmitResult>;
 };
 
+type TrackResultsProps = {
+  tracks: SearchTrack[];
+  onChoose: (track: SearchTrack) => void;
+};
+
+function TrackResults({ tracks, onChoose }: TrackResultsProps) {
+  const [playingTrackId, setPlayingTrackId] = useState<number | null>(null);
+  const [loadingTrackId, setLoadingTrackId] = useState<number | null>(null);
+  const [previewError, setPreviewError] = useState("");
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const playbackAttempt = useRef(0);
+
+  useEffect(() => {
+    const audio = audioRef.current;
+    return () => {
+      playbackAttempt.current += 1;
+      if (audio) {
+        audio.pause();
+        audio.removeAttribute("src");
+        audio.load();
+      }
+    };
+  }, []);
+
+  async function togglePreview(track: SearchTrack) {
+    const audio = audioRef.current;
+    if (!audio || !track.preview) return;
+    if (playingTrackId === track.id) {
+      audio.pause();
+      setPlayingTrackId(null);
+      setLoadingTrackId(null);
+      return;
+    }
+    if (loadingTrackId === track.id) {
+      playbackAttempt.current += 1;
+      audio.pause();
+      setLoadingTrackId(null);
+      return;
+    }
+
+    const attempt = playbackAttempt.current + 1;
+    playbackAttempt.current = attempt;
+    audio.pause();
+    if (audio.dataset.trackId === String(track.id) && audio.getAttribute("src") === track.preview) {
+      audio.currentTime = 0;
+    } else {
+      audio.dataset.trackId = String(track.id);
+      audio.src = track.preview;
+    }
+    setPlayingTrackId(null);
+    setLoadingTrackId(track.id);
+    setPreviewError("");
+    try {
+      await audio.play();
+    } catch (cause) {
+      if (playbackAttempt.current !== attempt) return;
+      if (cause instanceof DOMException && cause.name === "AbortError") return;
+      setLoadingTrackId(null);
+      setPlayingTrackId(null);
+      setPreviewError("No se pudo reproducir la vista previa. Intenta con otra canción.");
+    }
+  }
+
+  function handleAudioPlaying() {
+    const audio = audioRef.current;
+    const trackId = audio?.dataset.trackId ? Number(audio.dataset.trackId) : Number.NaN;
+    if (Number.isNaN(trackId)) return;
+    setPlayingTrackId(trackId);
+    setLoadingTrackId(null);
+    setPreviewError("");
+  }
+
+  function handleAudioEnded() {
+    setPlayingTrackId(null);
+    setLoadingTrackId(null);
+  }
+
+  function handleAudioError() {
+    const audio = audioRef.current;
+    if (!audio?.getAttribute("src") || !audio.dataset.trackId) return;
+    playbackAttempt.current += 1;
+    setPlayingTrackId(null);
+    setLoadingTrackId(null);
+    setPreviewError("No se pudo reproducir la vista previa. Intenta con otra canción.");
+  }
+
+  const playingTrack = tracks.find((track) => track.id === playingTrackId) ?? null;
+
+  return (
+    <>
+      <audio
+        ref={audioRef}
+        preload="none"
+        onPlaying={handleAudioPlaying}
+        onEnded={handleAudioEnded}
+        onError={handleAudioError}
+        className="hidden"
+      />
+      {previewError && <p role="alert" className="mt-2 rounded-xl bg-[#fff3f1] px-3 py-2 text-xs text-[#a14337]">{previewError}</p>}
+      <span className="sr-only" role="status" aria-live="polite">
+        {playingTrack ? `Reproduciendo vista previa de ${playingTrack.title}` : ""}
+      </span>
+      <div className="mt-2 overflow-hidden rounded-2xl border border-line bg-white" role="list" aria-label="Resultados de búsqueda">
+        {tracks.map((track) => {
+          const isPlaying = playingTrackId === track.id;
+          const isLoading = loadingTrackId === track.id;
+          return (
+            <div key={track.id} role="listitem" className="flex items-center border-b border-line/70 last:border-0">
+              <button
+                type="button"
+                onClick={() => onChoose(track)}
+                aria-label={`Elegir ${track.title} de ${track.artist}`}
+                className="flex min-w-0 flex-1 items-center gap-3 px-3 py-2.5 text-left hover:bg-cloud"
+              >
+                {track.artwork
+                  ? <Image src={track.artwork} alt="" width={40} height={40} loading="lazy" decoding="async" unoptimized className="size-10 rounded-xl object-cover" />
+                  : <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-violet/10 text-violet" aria-hidden="true"><Music2 size={17} /></span>}
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-center gap-1.5">
+                    <span className="truncate text-sm font-medium">{track.title}</span>
+                    {track.explicit && <ExplicitBadge />}
+                  </span>
+                  <span className="mt-0.5 block truncate text-xs text-muted">{track.artist}{track.album ? ` · ${track.album}` : ""}</span>
+                </span>
+                <ChevronRight size={17} className="shrink-0 text-muted" aria-hidden="true" />
+              </button>
+              {track.preview && (
+                <button
+                  type="button"
+                  onClick={() => void togglePreview(track)}
+                  aria-label={isPlaying ? `Pausar vista previa de ${track.title}` : `Reproducir vista previa de ${track.title}`}
+                  aria-busy={isLoading}
+                  title={isPlaying ? "Pausar vista previa" : "Escuchar vista previa"}
+                  className="mr-2 grid size-9 shrink-0 place-items-center rounded-xl bg-cloud text-ink transition hover:bg-violet/10 hover:text-violet disabled:opacity-40"
+                >
+                  {isLoading
+                    ? <LoaderCircle size={15} className="animate-spin" aria-hidden="true" />
+                    : isPlaying
+                      ? <Pause size={15} fill="currentColor" aria-hidden="true" />
+                      : <Play size={15} fill="currentColor" aria-hidden="true" />}
+                </button>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </>
+  );
+}
+
 export function RequestPanel({ event, paused, onSubmit }: RequestPanelProps) {
   const [query, setQuery] = useState("");
-  const [tracks, setTracks] = useState<Track[]>([]);
+  const [tracks, setTracks] = useState<SearchTrack[]>([]);
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState("");
   const [searchedTerm, setSearchedTerm] = useState("");
   const [title, setTitle] = useState("");
   const [artist, setArtist] = useState("");
+  const [isExplicit, setIsExplicit] = useState(false);
   const [note, setNote] = useState("");
   const [requester, setRequester] = useState("");
   const [pin, setPin] = useState("");
   const [sending, setSending] = useState(false);
   const [showManual, setShowManual] = useState(false);
+  const [previewSession, setPreviewSession] = useState(0);
 
   useEffect(() => {
     const term = query.trim();
@@ -58,7 +211,7 @@ export function RequestPanel({ event, paused, onSubmit }: RequestPanelProps) {
       setSearchError("");
       try {
         const response = await fetch(`/api/search?q=${encodeURIComponent(term)}`, { signal: controller.signal });
-        const payload = await readJson<{ tracks?: Track[] }>(response, "No se pudo buscar.");
+        const payload = await readJson<{ tracks?: SearchTrack[] }>(response, "No se pudo buscar.");
         if (!response.ok) throw new Error(payload.error ?? "No se pudo buscar.");
         setTracks(payload.tracks ?? []);
         setSearchedTerm(term);
@@ -82,9 +235,10 @@ export function RequestPanel({ event, paused, onSubmit }: RequestPanelProps) {
   const showSearchResults = searchTerm.length >= 2 && searchedTerm === searchTerm && tracks.length > 0;
   const showNoResults = searchTerm.length >= 2 && !searching && searchedTerm === searchTerm && tracks.length === 0 && !searchError;
 
-  function chooseTrack(track: Track) {
+  function chooseTrack(track: SearchTrack) {
     setTitle(track.title);
     setArtist(track.artist);
+    setIsExplicit(track.explicit);
     setQuery("");
     setTracks([]);
     setSearchedTerm("");
@@ -93,15 +247,21 @@ export function RequestPanel({ event, paused, onSubmit }: RequestPanelProps) {
     window.setTimeout(() => document.getElementById("request-title")?.focus(), 0);
   }
 
+  function toggleManualForm() {
+    setPreviewSession((current) => current + 1);
+    setShowManual((current) => !current);
+  }
+
   async function submitRequest(eventForm: React.FormEvent<HTMLFormElement>) {
     eventForm.preventDefault();
     if (!title.trim() || sending) return;
     setSending(true);
-    const result = await onSubmit({ title, artist, note, requester, pin });
+    const result = await onSubmit({ title, artist, note, requester, pin, isExplicit });
     setSending(false);
     if (!result.ok) return;
     setTitle("");
     setArtist("");
+    setIsExplicit(false);
     setNote("");
     setPin("");
     setQuery("");
@@ -140,34 +300,20 @@ export function RequestPanel({ event, paused, onSubmit }: RequestPanelProps) {
         )}
       </label>
       {searchError && <p role="alert" className="mt-2 rounded-xl bg-[#fff3f1] px-3 py-2 text-xs text-[#a14337]">{searchError}</p>}
-      {showSearchResults && (
-        <div className="mt-2 overflow-hidden rounded-2xl border border-line bg-white" aria-label="Resultados de búsqueda">
-          {tracks.map((track) => (
-            <button key={track.id} type="button" onClick={() => chooseTrack(track)} className="flex w-full items-center gap-3 border-b border-line/70 px-3 py-2.5 text-left last:border-0 hover:bg-cloud">
-              {track.artwork
-                ? <Image src={track.artwork} alt="" width={40} height={40} loading="lazy" decoding="async" unoptimized className="size-10 rounded-xl object-cover" />
-                : <span className="grid size-10 place-items-center rounded-xl bg-violet/10 text-violet" aria-hidden="true"><Music2 size={17} /></span>}
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-sm font-medium">{track.title}</span>
-                <span className="mt-0.5 block truncate text-xs text-muted">{track.artist}{track.album ? ` · ${track.album}` : ""}</span>
-              </span>
-              <ChevronRight size={17} className="text-muted" aria-hidden="true" />
-            </button>
-          ))}
-        </div>
-      )}
+      {showSearchResults && <TrackResults key={previewSession} tracks={tracks} onChoose={chooseTrack} />}
       {showNoResults && (
         <p role="status" className="mt-2 rounded-xl bg-cloud px-3 py-2 text-xs text-muted">
           No encontramos canciones para “{searchTerm}”. Prueba con otro título o escríbela manualmente.
         </p>
       )}
-      <button type="button" onClick={() => setShowManual((current) => !current)} aria-expanded={showManual} aria-controls="manual-request-form" className="mt-3 flex items-center gap-1.5 text-xs font-medium text-violet hover:text-ink">
+      <button type="button" onClick={toggleManualForm} aria-expanded={showManual} aria-controls="manual-request-form" className="mt-3 flex items-center gap-1.5 text-xs font-medium text-violet hover:text-ink">
         <Sparkles size={14} aria-hidden="true" /> {showManual ? "Cerrar formulario" : "Escribir canción manualmente"} <ChevronRight size={13} className={showManual ? "rotate-90" : ""} aria-hidden="true" />
       </button>
       {showManual && (
         <form id="manual-request-form" onSubmit={submitRequest} className="mt-4 space-y-3 border-t border-line pt-4">
           <div className="grid gap-3 sm:grid-cols-2">
-            <label className="field-label">Canción *
+            <label className="field-label">
+              <span className="flex items-center gap-1.5">Canción * {isExplicit && <ExplicitBadge />}</span>
               <input id="request-title" required maxLength={120} value={title} onChange={(input) => setTitle(input.target.value)} placeholder="Título de la canción" className="input-field mt-1.5" />
             </label>
             <label className="field-label">Artista

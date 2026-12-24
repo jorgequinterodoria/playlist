@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import {
   ArrowDownWideNarrow, ArrowUpRight, Check, CheckCheck, Disc3, LoaderCircle, Music2, Play, Search, Trash2, X,
 } from "lucide-react";
+import { ExplicitBadge } from "@/components/explicit-badge";
 import { RequestStatusPill } from "@/components/request-status";
 import { filterDashboardRequests } from "@/lib/queue";
 import type { RequestStatus, SongRequest } from "@/lib/types";
@@ -92,6 +93,7 @@ export function RequestQueue({
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <p className="truncate text-sm font-semibold">{item.title}</p>
+                  {item.is_explicit && <ExplicitBadge />}
                   <RequestStatusPill status={item.status} />
                 </div>
                 <p className="mt-1 truncate text-xs text-muted">

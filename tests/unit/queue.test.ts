@@ -11,6 +11,7 @@ function song(overrides: Partial<SongRequest> & { id: string }): SongRequest {
     requester: "Invitado",
     status: "approved",
     vote_count: 0,
+    is_explicit: false,
     created_at: "2026-01-01T00:00:00.000Z",
     updated_at: "2026-01-01T00:00:00.000Z",
     ...overrides,

@@ -39,6 +39,7 @@ create table if not exists public.song_requests (
   artist text not null default '' check (char_length(artist) <= 120),
   note text not null default '' check (char_length(note) <= 240),
   requester text not null default 'Invitado' check (char_length(requester) <= 40),
+  is_explicit boolean not null default false,
   status text not null default 'pending'
     check (status in ('pending', 'approved', 'playing', 'played', 'rejected')),
   vote_count integer not null default 0 check (vote_count >= 0),
@@ -51,6 +52,9 @@ create table if not exists public.song_requests (
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+
+alter table public.song_requests
+  add column if not exists is_explicit boolean not null default false;
 
 create table if not exists public.request_private (
   request_id uuid primary key references public.song_requests(id) on delete cascade,
@@ -242,6 +246,8 @@ revoke all on function public.update_event_settings(uuid, text, timestamptz, int
 grant execute on function public.update_event_settings(uuid, text, timestamptz, integer, boolean, boolean, text)
   to service_role;
 
+drop function if exists public.submit_song_request(uuid, text, text, text, text, text, integer, boolean);
+
 create or replace function public.submit_song_request(
   p_event_id uuid,
   p_title text,
@@ -250,7 +256,8 @@ create or replace function public.submit_song_request(
   p_requester text,
   p_device_hash text,
   p_request_limit integer,
-  p_approval_mode boolean
+  p_approval_mode boolean,
+  p_is_explicit boolean default false
 )
 returns public.song_requests
 language plpgsql
@@ -264,13 +271,14 @@ begin
     raise exception using errcode = 'P0001', message = 'REQUEST_LIMIT';
   end if;
 
-  insert into public.song_requests (event_id, title, artist, note, requester, status)
+  insert into public.song_requests (event_id, title, artist, note, requester, is_explicit, status)
   values (
     p_event_id,
     p_title,
     p_artist,
     p_note,
     p_requester,
+    coalesce(p_is_explicit, false),
     case when p_approval_mode then 'pending' else 'approved' end
   )
   returning * into created_request;
@@ -282,9 +290,9 @@ begin
 end;
 $$;
 
-revoke all on function public.submit_song_request(uuid, text, text, text, text, text, integer, boolean)
+revoke all on function public.submit_song_request(uuid, text, text, text, text, text, integer, boolean, boolean)
   from public, anon, authenticated;
-grant execute on function public.submit_song_request(uuid, text, text, text, text, text, integer, boolean)
+grant execute on function public.submit_song_request(uuid, text, text, text, text, text, integer, boolean, boolean)
   to service_role;
 
 create or replace function public.touch_song_request()
@@ -416,7 +424,7 @@ revoke all on public.events, public.event_secrets, public.song_requests,
 grant select (id, name, starts_at, slug, request_limit, approval_mode,
   is_paused, is_public, pin_required, created_at) on public.events to anon, authenticated;
 grant select (id, event_id, title, artist, note, requester, status, vote_count,
-  created_at, updated_at, normalized_title, normalized_artist)
+  is_explicit, created_at, updated_at, normalized_title, normalized_artist)
   on public.song_requests to anon, authenticated;
 
 -- Realtime listens to this table; guest clients only have SELECT access.

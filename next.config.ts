@@ -21,7 +21,7 @@ const contentSecurityPolicy = [
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob: https://*.mzstatic.com",
   "font-src 'self' data:",
-  "media-src 'self' https://*.mzstatic.com",
+  "media-src 'self' https://*.mzstatic.com https://*.itunes.apple.com",
   `connect-src 'self' ${supabaseOrigins()} https://challenges.cloudflare.com${isDev ? " ws://localhost:* ws://127.0.0.1:* http://localhost:* http://127.0.0.1:*" : ""}`,
   "frame-src https://challenges.cloudflare.com",
   "worker-src 'self' blob:",
