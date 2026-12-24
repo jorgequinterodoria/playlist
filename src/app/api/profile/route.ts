@@ -1,35 +1,21 @@
 import { NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/server/event-access";
+import { loadUserProfile } from "@/lib/server/dashboard-data";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { enforceRateLimit } from "@/lib/server/rate-limit";
 import { logServerError } from "@/lib/server/logger";
-
-const emptyProfile = { artistName: "", instagram: "", facebook: "" };
 
 export async function GET() {
   const user = await getAuthenticatedUser();
   if (!user) return NextResponse.json({ error: "Inicia sesión para ver tu perfil." }, { status: 401 });
 
-  const admin = createAdminClient();
-  const { data, error } = await admin
-    .from("dj_profiles")
-    .select("artist_name, instagram, facebook")
-    .eq("user_id", user.id)
-    .maybeSingle();
-  if (error) {
+  try {
+    const profile = await loadUserProfile(user.id);
+    return NextResponse.json({ profile });
+  } catch (error) {
     logServerError("profile.load", "Could not load DJ profile", error, { userId: user.id });
     return NextResponse.json({ error: "No se pudo cargar tu perfil." }, { status: 500 });
   }
-
-  return NextResponse.json({
-    profile: data
-      ? {
-          artistName: data.artist_name ?? "",
-          instagram: data.instagram ?? "",
-          facebook: data.facebook ?? "",
-        }
-      : emptyProfile,
-  });
 }
 
 export async function PUT(request: Request) {

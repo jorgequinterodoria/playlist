@@ -5,7 +5,7 @@ import { QRCodeCanvas, QRCodeSVG } from "qrcode.react";
 import { Download, FileImage, Link2 } from "lucide-react";
 import type { DjProfile } from "@/lib/types";
 
-export function QrCard({ url, profile, profileLoading }: { url: string; profile: DjProfile; profileLoading: boolean }) {
+export function QrCard({ url, profile }: { url: string; profile: DjProfile }) {
   const svgRef = useRef<SVGSVGElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [actionError, setActionError] = useState("");
@@ -113,7 +113,7 @@ export function QrCard({ url, profile, profileLoading }: { url: string; profile:
       <p className="mt-3 truncate rounded-xl bg-cloud px-3 py-2 text-center text-xs text-muted">{url}</p>
       {actionError && <p role="alert" className="mt-2 text-center text-[10px] text-[#8c352a]">{actionError}</p>}
       <div className="mt-3 grid grid-cols-3 gap-2">
-        <button type="button" onClick={() => void downloadPoster()} aria-label="Descargar afiche PNG" disabled={creatingPoster || profileLoading} className="button-subtle justify-center text-xs"><Download size={14} aria-hidden="true" /> {profileLoading ? "Cargando..." : creatingPoster ? "Creando..." : "Afiche"}</button>
+        <button type="button" onClick={() => void downloadPoster()} aria-label="Descargar afiche PNG" disabled={creatingPoster} className="button-subtle justify-center text-xs"><Download size={14} aria-hidden="true" /> {creatingPoster ? "Creando..." : "Afiche"}</button>
         <button type="button" onClick={downloadSvg} aria-label="Descargar código QR en SVG" className="button-subtle justify-center text-xs"><FileImage size={14} aria-hidden="true" /> SVG</button>
         <button type="button" onClick={copyLink} aria-label="Copiar enlace del evento" className="button-subtle justify-center text-xs"><Link2 size={14} aria-hidden="true" /> Copiar</button>
       </div>

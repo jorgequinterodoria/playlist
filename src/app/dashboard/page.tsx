@@ -1,10 +1,18 @@
 import { Suspense } from "react";
+import type { Metadata } from "next";
 import Link from "next/link";
 import { io } from "next/cache";
-import { Dashboard } from "@/components/dashboard";
-import { Brand } from "@/components/brand";
-import { createClient } from "@/lib/supabase/server";
 import { redirect } from "next/navigation";
+import { Dashboard } from "@/components/host/dashboard";
+import { Brand } from "@/components/brand";
+import { getAuthenticatedUser } from "@/lib/server/event-access";
+import { loadDashboardData } from "@/lib/server/dashboard-data";
+import { logServerError } from "@/lib/server/logger";
+
+export const metadata: Metadata = {
+  title: "Panel del anfitrión | RequestLive",
+  robots: { index: false, follow: false },
+};
 
 export default function DashboardPage() {
   return (
@@ -16,10 +24,24 @@ export default function DashboardPage() {
 
 async function AuthenticatedDashboard() {
   await io();
-  const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
+  const user = await getAuthenticatedUser();
   if (!user) redirect("/login");
-  return <Dashboard userEmail={user.email ?? ""} />;
+
+  let data: Awaited<ReturnType<typeof loadDashboardData>>;
+  try {
+    data = await loadDashboardData(user.id);
+  } catch (error) {
+    logServerError("dashboard.load", "Could not load dashboard data", error, { userId: user.id });
+    throw error;
+  }
+
+  return (
+    <Dashboard
+      userEmail={user.email ?? ""}
+      initialEvents={data.events}
+      initialProfile={data.profile}
+    />
+  );
 }
 
 function DashboardFallback() {

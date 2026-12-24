@@ -19,7 +19,7 @@ Aplicación para pedir canciones durante eventos: Next.js App Router, TypeScript
 7. Crea eventos después de iniciar sesión. Se guardarán vinculados a tu usuario y aparecerán en **Mis eventos** al volver a entrar. La llave privada de anfitrión sigue disponible como acceso alternativo para eventos antiguos o recuperación.
 8. En **Perfil**, guarda tu nombre artístico y tus enlaces de Instagram/Facebook. En cada evento, **Afiche PNG** descarga la plantilla con el QR del evento y solo los datos de perfil que hayas completado; **QR SVG** descarga el código sin el afiche.
 
-Si ya tenías una base de datos configurada, vuelve a ejecutar `schema.sql` para crear la tabla de perfiles del DJ, la tabla `rate_limits` del limitador compartido, la función transaccional `create_event`, las funciones de rate limit, el trigger atómico de votos (`vote_count + 1` / `- 1`), los índices parciales de cola activa e historial y las políticas RLS actualizadas (los invitados solo leen pedidos aprobados/sonando/reproducidos y el propietario lee todos los de sus eventos). El script es idempotente y también endurece las funciones con `search_path` fijo y revoca su ejecución pública cuando son triggers.
+Si ya tenías una base de datos configurada, vuelve a ejecutar `schema.sql` para crear la tabla de perfiles del DJ, la tabla `rate_limits` del limitador compartido, la función transaccional `create_event`, las funciones de rate limit, el trigger atómico de votos (`vote_count + 1` / `- 1`), los índices parciales de cola activa e historial y las políticas RLS actualizadas (los invitados solo leen pedidos aprobados/sonando/reproducidos y el propietario lee todos los de sus eventos). El script es idempotente, endurece las funciones con `search_path` fijo y revoca su ejecución pública cuando son triggers. Las políticas RLS usan las funciones `security definer` `is_event_public` / `is_event_owner` para comprobar visibilidad y propiedad sin necesitar privilegios SELECT sobre columnas privadas como `events.owner_id`; sin esta actualización, Realtime y REST devuelven `permission denied for table events` a usuarios autenticados.
 
 ## Realtime de Supabase
 
@@ -31,7 +31,7 @@ ALTER PUBLICATION supabase_realtime ADD TABLE song_requests;
 
 Si tu proyecto ya tenía esa tabla publicada, el script lo detecta y no intenta añadirla dos veces. También puedes verificar/activar la tabla desde **Database → Publications → supabase_realtime** en el Dashboard de Supabase. Las políticas RLS dejan lectura pública solo de pedidos visibles (`approved`, `playing`, `played`) de eventos públicos, y lectura completa al propietario de sus propios eventos; las escrituras las hacen los Route Handlers con la service role key, después de validar límites, PIN y llave de anfitrión.
 
-El navegador crea un canal por evento y suscribe `INSERT`, `UPDATE` y `DELETE` de `song_requests` con filtro por `event_id`; también escucha `UPDATE` en `events` para reflejar pausas en vivo. El cleanup de cada efecto llama a `removeChannel`, de modo que React Strict Mode no deja listeners activos duplicados. El mismo canal usa Presence para estimar invitados conectados. El SQL publica ambas tablas; si alguna ya estaba publicada, omite su correspondiente `ALTER PUBLICATION`.
+El navegador crea un canal por evento y suscribe `INSERT`, `UPDATE` y `DELETE` de `song_requests` con filtro por `event_id`; también escucha `UPDATE` en `events` y fusiona todos los campos públicos del evento (nombre, límite, aprobación, PIN, pausa y fecha) para reflejar cambios en vivo. Antes de suscribirse, el cliente sincroniza el token de sesión con `syncRealtimeAuth`: tras una recarga completa Supabase inicializa la sesión de forma asíncrona y unirse antes de tiempo haría que el canal entrara como `anon`, ocultando pedidos pendientes al anfitrión por RLS. El cleanup de cada efecto llama a `removeChannel`, de modo que React Strict Mode no deja listeners activos duplicados. El mismo canal usa Presence para estimar invitados conectados. Los paneles abiertos con llave de anfitrión (sin ser propietario) o con el socket caído hacen polling de respaldo cada 8 s o 5 s respectivamente, y reconcilian la cola sin perder páginas antiguas del historial. El SQL publica ambas tablas; si alguna ya estaba publicada, omite su correspondiente `ALTER PUBLICATION`.
 
 ## Rutas y estructura
 
@@ -49,11 +49,16 @@ src/
     auth/callback/              callback de verificación de Supabase Auth
     e/[slug]/                   experiencia móvil del invitado (SSR + metadata/OG)
     error.tsx, not-found.tsx    boundaries y páginas de error
-  components/                   dashboard, QR, estados y vista invitado
+    robots.ts                   bloquea rutas privadas para buscadores
+  components/
+    host/                       panel del anfitrión, cola, ajustes y onboarding
+    guest/                      experiencia del invitado, formulario, cola y Realtime
+    login-form.tsx              formulario cliente de acceso/registro
+  instrumentation.ts            registro estructurado de errores de petición
   lib/
     client/                     id de dispositivo, votos locales y lectura JSON segura
     server/                     hashes, autorización, datos de evento, logs y rate limit
-    supabase/                   cliente público y cliente server-side
+    supabase/                   cliente público, sincronización Realtime y cliente server-side
 tests/
   unit/                         pruebas Vitest de helpers puros y seguridad
   e2e/                          pruebas Playwright de páginas públicas
@@ -63,7 +68,9 @@ schema.sql                      esquema, propiedad de eventos, RLS y triggers
 
 La service role key solo se usa en servidor. Los hashes de PIN/anfitrión y los identificadores seudónimos de dispositivo se guardan en tablas privadas sin políticas de lectura pública. El cliente de navegador y el helper de servidor usan `@supabase/ssr`; `src/proxy.ts` renueva sesiones solo en `/dashboard`, `/login` y `/auth/*` (Next.js 16 denomina `proxy` al punto de entrada que antes se llamaba `middleware`). La búsqueda usa el endpoint del servidor para evitar CORS y no necesita una API key.
 
-La página `/e/<slug>` se renderiza en servidor con el evento y la cola inicial (sin spinner inicial ni fetch extra al montar) y genera metadata canónica, Open Graph/Twitter e imagen OG dinámica en `/e/<slug]/opengraph-image`. `NEXT_PUBLIC_APP_URL` se usa como `metadataBase` para las URLs absolutas. La API del evento separa siempre la cola activa del historial (los pedidos activos nunca quedan ocultos por el límite de 60) y pagina el historial del anfitrión con `historyBefore`; el panel muestra “Cargar pedidos anteriores”. Las peticiones de gestión reutilizan la misma consulta del evento y `getAuthenticatedUser` valida con `getUser()` una sola vez.
+La página `/e/<slug>` se renderiza en servidor con el evento y la cola inicial (sin spinner inicial ni fetch extra al montar) y genera metadata canónica, Open Graph/Twitter e imagen OG dinámica en `/e/<slug]/opengraph-image`. `NEXT_PUBLIC_APP_URL` se usa como `metadataBase` para las URLs absolutas. La API del evento separa siempre la cola activa del historial (los pedidos activos nunca quedan ocultos por el límite de 60) y pagina el historial del anfitrión con un cursor keyset `historyBefore` + `historyBeforeId`, de modo que los pedidos con la misma marca de tiempo no se saltan; el panel muestra “Cargar pedidos anteriores”. Las peticiones de gestión reutilizan la misma consulta del evento y `getAuthenticatedUser` valida con `getUser()` una sola vez.
+
+El panel `/dashboard` también carga en servidor el correo, los eventos y el perfil del DJ y los pasa como datos iniciales al componente cliente: al montar no se llama a `/api/events` ni `/api/profile`, desaparece el parpadeo de onboarding/carga y el evento activo solo se restaura desde `sessionStorage`. `/dashboard` y `/login` declaran metadata privada `noindex, nofollow`, `/login` separa la página servidor (metadata) del formulario cliente y `/robots.txt` bloquea `/dashboard`, `/login`, `/auth/` y `/api/`. Los componentes grandes se dividieron en `components/host/*` y `components/guest/*`, con reducers de Realtime puros en `src/lib/realtime.ts` cubiertos por pruebas unitarias. `src/instrumentation.ts` implementa `onRequestError` para registrar errores no controlados como JSON estructurado con método, ruta sin query y contexto de render, sin incluir cabeceras ni tokens.
 
 Los errores de servidor se registran como JSON estructurado (`scope`, `message`, `error`, `timestamp` y campos seguros como `slug` o `requestId`) mediante `src/lib/server/logger.ts`, sin incluir tokens, PINs ni cuerpos de petición. Las rutas cliente leen respuestas con un helper que evita mostrar errores técnicos en inglés cuando un proxy devuelve HTML. Hay `error.tsx`, `global-error.tsx`, `not-found.tsx` y `loading.tsx`, además de foco visible, contraste mejorado, etiquetas ARIA en botones de icono, regiones `aria-live` y respeto por `prefers-reduced-motion`.
 
@@ -94,7 +101,7 @@ Para Netlify, [`netlify.toml`](./netlify.toml) excluye del secrets scan solo `NE
 
 ```bash
 npm run typecheck
-npm run test          # Vitest: helpers de cola, formulario, auth, seguridad y dispositivos
+npm run test          # Vitest: cola, formulario, auth, seguridad, dispositivos, Realtime y logs
 npm run test:e2e      # Playwright: portada, login y, opcionalmente, un evento real
 ```
 

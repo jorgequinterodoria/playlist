@@ -41,3 +41,8 @@ export function logServerWarn(scope: string, message: string, fields?: LogFields
 export function logServerEvent(scope: string, message: string, fields?: LogFields) {
   emit("info", scope, message, fields);
 }
+
+export function safeRequestPath(path: string) {
+  const withoutQuery = path.split(/[?#]/, 1)[0] || "/";
+  return withoutQuery.slice(0, 512);
+}

@@ -15,12 +15,24 @@ const HISTORY_HOST_STATUSES = ["played", "rejected"];
 const ACTIVE_REQUEST_LIMIT = 500;
 export const HISTORY_PAGE_SIZE = 60;
 
+const HISTORY_TIMESTAMP_PATTERN =
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/;
+
+export function isValidHistoryTimestamp(value: string) {
+  return HISTORY_TIMESTAMP_PATTERN.test(value) && !Number.isNaN(Date.parse(value));
+}
+
+export function historyKeysetFilter(historyBefore: string, historyBeforeId: string) {
+  return `created_at.lt.${historyBefore},and(created_at.eq.${historyBefore},id.lt.${historyBeforeId})`;
+}
+
 export type EventWithOwner = EventRecord & { owner_id: string | null };
 
 export type LoadedRequests = {
   requests: SongRequest[];
   historyHasMore: boolean;
   historyNextBefore: string | null;
+  historyNextBeforeId: string | null;
 };
 
 export async function loadEventBySlug(
@@ -55,7 +67,12 @@ export function toPublicEvent(event: EventWithOwner): EventRecord {
 
 export async function loadEventRequests(
   eventId: string,
-  options: { includePending: boolean; historyBefore?: string | null; historyLimit?: number },
+  options: {
+    includePending: boolean;
+    historyBefore?: string | null;
+    historyBeforeId?: string | null;
+    historyLimit?: number;
+  },
 ): Promise<LoadedRequests> {
   const admin = createAdminClient();
   const historyLimit = Math.min(Math.max(options.historyLimit ?? HISTORY_PAGE_SIZE, 1), 100);
@@ -77,8 +94,12 @@ export async function loadEventRequests(
     .eq("event_id", eventId)
     .in("status", historyStatuses)
     .order("created_at", { ascending: false })
+    .order("id", { ascending: false })
     .limit(historyLimit + 1);
-  if (options.historyBefore) {
+  if (options.historyBefore && options.historyBeforeId) {
+    // Keyset pagination keeps rows that share the same created_at timestamp.
+    historyQuery = historyQuery.or(historyKeysetFilter(options.historyBefore, options.historyBeforeId));
+  } else if (options.historyBefore) {
     historyQuery = historyQuery.lt("created_at", options.historyBefore);
   }
 
@@ -90,13 +111,14 @@ export async function loadEventRequests(
   const historyRows = (historyResult.data ?? []) as SongRequest[];
   const historyHasMore = historyRows.length > historyLimit;
   const historyPage = historyRows.slice(0, historyLimit);
-  const historyNextBefore = historyHasMore
-    ? historyPage[historyPage.length - 1]?.created_at ?? null
-    : null;
+  const lastHistoryRow = historyHasMore ? historyPage[historyPage.length - 1] : null;
+  const historyNextBefore = lastHistoryRow?.created_at ?? null;
+  const historyNextBeforeId = lastHistoryRow?.id ?? null;
 
   return {
     requests: [...activeRows, ...historyPage],
     historyHasMore,
     historyNextBefore,
+    historyNextBeforeId,
   };
 }

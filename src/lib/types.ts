@@ -36,6 +36,7 @@ export type EventResponse = {
   requests: SongRequest[];
   historyHasMore?: boolean;
   historyNextBefore?: string | null;
+  historyNextBeforeId?: string | null;
 };
 
 export type DjProfile = {

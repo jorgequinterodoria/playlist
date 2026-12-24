@@ -3,6 +3,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { clientIp, createHostKey, hashSecret, slugify } from "@/lib/server/security";
 import { enforceRateLimit } from "@/lib/server/rate-limit";
 import { getAuthenticatedUser } from "@/lib/server/event-access";
+import { loadUserEvents } from "@/lib/server/dashboard-data";
 import { logServerError } from "@/lib/server/logger";
 import type { EventRecord } from "@/lib/types";
 
@@ -10,17 +11,13 @@ export async function GET() {
   const user = await getAuthenticatedUser();
   if (!user) return NextResponse.json({ error: "Inicia sesión para ver tus eventos." }, { status: 401 });
 
-  const admin = createAdminClient();
-  const { data: events, error } = await admin
-    .from("events")
-    .select("id, name, starts_at, slug, request_limit, approval_mode, is_paused, is_public, pin_required, created_at")
-    .eq("owner_id", user.id)
-    .order("created_at", { ascending: false });
-  if (error) {
+  try {
+    const events = await loadUserEvents(user.id);
+    return NextResponse.json({ events });
+  } catch (error) {
     logServerError("events.list", "Could not list user events", error, { userId: user.id });
     return NextResponse.json({ error: "No se pudieron cargar tus eventos." }, { status: 500 });
   }
-  return NextResponse.json({ events });
 }
 
 export async function POST(request: Request) {

@@ -1,15 +1,28 @@
 import { Suspense } from "react";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { GuestExperience } from "@/components/guest-experience";
+import { GuestExperience } from "@/components/guest/guest-experience";
 import { loadEventBySlug, loadEventRequests, toPublicEvent } from "@/lib/server/event-data";
 import { logServerError } from "@/lib/server/logger";
 
 type EventPageProps = { params: Promise<{ slug: string }> };
 
+function isPrerenderAbort(error: unknown) {
+  const message =
+    error instanceof Error
+      ? error.message
+      : typeof error === "object" && error !== null && "message" in error
+        ? String((error as { message: unknown }).message)
+        : "";
+  return message.includes("During prerendering, fetch() rejects when the prerender is complete");
+}
+
 export async function generateMetadata({ params }: EventPageProps): Promise<Metadata> {
   const { slug } = await params;
   const event = await loadEventBySlug(slug, { publicOnly: true }).catch((error: unknown) => {
+    // Next aborts in-flight prerender fetches once the static shell is complete;
+    // React handles that signal and resolves metadata during the streaming render.
+    if (isPrerenderAbort(error)) throw error;
     logServerError("events.metadata", "Could not load event metadata", error, { slug });
     return null;
   });

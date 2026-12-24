@@ -345,13 +345,51 @@ alter table public.rate_limits enable row level security;
 revoke all on public.rate_limits from public, anon, authenticated;
 grant select, insert, update, delete on public.rate_limits to service_role;
 
+-- RLS helpers: authenticated users have column-level SELECT on public event fields,
+-- not on owner_id, so policies check ownership/public visibility through these
+-- security definer functions to avoid "permission denied for table events".
+create or replace function public.is_event_public(target_event_id uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+  select exists (
+    select 1
+    from public.events
+    where id = target_event_id
+      and is_public = true
+  );
+$$;
+
+create or replace function public.is_event_owner(target_event_id uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+  select exists (
+    select 1
+    from public.events
+    where id = target_event_id
+      and owner_id = auth.uid()
+  );
+$$;
+
+revoke all on function public.is_event_public(uuid) from public, anon, authenticated;
+revoke all on function public.is_event_owner(uuid) from public, anon, authenticated;
+grant execute on function public.is_event_public(uuid) to anon, authenticated;
+grant execute on function public.is_event_owner(uuid) to authenticated;
+
 drop policy if exists "Public can read public event details" on public.events;
 create policy "Public can read public event details"
   on public.events for select to anon, authenticated using (is_public = true);
 
 drop policy if exists "Owners can read their events" on public.events;
 create policy "Owners can read their events"
-  on public.events for select to authenticated using (auth.uid() = owner_id);
+  on public.events for select to authenticated using (public.is_event_owner(id));
 
 revoke all on public.dj_profiles from anon, authenticated;
 drop policy if exists "DJs can manage their own profiles" on public.dj_profiles;
@@ -365,21 +403,13 @@ create policy "Guests can read visible requests"
   on public.song_requests for select to anon, authenticated
   using (
     status in ('approved', 'playing', 'played')
-    and exists (
-      select 1 from public.events
-      where events.id = song_requests.event_id and events.is_public = true
-    )
+    and public.is_event_public(event_id)
   );
 
 drop policy if exists "Owners can read requests for their events" on public.song_requests;
 create policy "Owners can read requests for their events"
   on public.song_requests for select to authenticated
-  using (
-    exists (
-      select 1 from public.events
-      where events.id = song_requests.event_id and events.owner_id = auth.uid()
-    )
-  );
+  using (public.is_event_owner(event_id));
 
 revoke all on public.events, public.event_secrets, public.song_requests,
   public.request_private, public.request_votes from anon, authenticated;

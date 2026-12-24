@@ -10,6 +10,8 @@ test.describe("páginas públicas", () => {
 
   test("el acceso permite cambiar entre iniciar sesión y crear cuenta", async ({ page }) => {
     await page.goto("/login");
+    await expect(page).toHaveTitle("Iniciar sesión | RequestLive");
+    await expect(page.locator('meta[name="robots"]')).toHaveAttribute("content", "noindex, nofollow");
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Bienvenido de vuelta");
     const signupTab = page.getByRole("button", { name: "Crear cuenta" }).first();
     await signupTab.click();
@@ -17,6 +19,23 @@ test.describe("páginas públicas", () => {
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Crea tu cuenta de DJ");
     await expect(page.getByLabel("Correo electrónico")).toBeVisible();
     await expect(page.getByLabel("Contraseña")).toBeVisible();
+  });
+
+  test("las respuestas incluyen cabeceras de seguridad y robots.txt bloquea rutas privadas", async ({ request }) => {
+    const pageResponse = await request.get("/");
+    expect(pageResponse.ok()).toBe(true);
+    const headers = pageResponse.headers();
+    expect(headers["content-security-policy"]).toContain("frame-ancestors 'none'");
+    expect(headers["x-content-type-options"]).toBe("nosniff");
+    expect(headers["x-frame-options"]).toBe("DENY");
+    expect(headers["referrer-policy"]).toBe("strict-origin-when-cross-origin");
+
+    const robots = await request.get("/robots.txt");
+    expect(robots.ok()).toBe(true);
+    const body = await robots.text();
+    expect(body).toContain("Disallow: /dashboard");
+    expect(body).toContain("Disallow: /login");
+    expect(body).toContain("Disallow: /api/");
   });
 
   test("la página de evento muestra el QR cuando existe un evento real", async ({ page }) => {
