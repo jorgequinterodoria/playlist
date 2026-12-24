@@ -48,20 +48,25 @@ src/
     login/                      registro e inicio de sesión por email y contraseña
     auth/callback/              callback de verificación de Supabase Auth
     e/[slug]/                   experiencia móvil del invitado (SSR + metadata/OG)
+    e/[slug]/tv/                Modo TV: pantalla de fiesta para proyector/TV
     error.tsx, not-found.tsx    boundaries y páginas de error
     robots.ts                   bloquea rutas privadas para buscadores
   components/
     host/                       panel del anfitrión, cola, ajustes y onboarding
     guest/                      experiencia del invitado, formulario, cola y Realtime
+    tv/                         pantalla y tablero del Modo TV
+    party-visuals.tsx           ecualizador animado y efecto boom reutilizables
+    use-event-realtime.ts       canal Realtime de invitados y Modo TV
     login-form.tsx              formulario cliente de acceso/registro
   instrumentation.ts            registro estructurado de errores de petición
   lib/
-    client/                     id de dispositivo, votos locales y lectura JSON segura
+    client/                     id de dispositivo, votos/pedidos locales y lectura JSON segura
     server/                     hashes, autorización, datos de evento, logs y rate limit
     supabase/                   cliente público, sincronización Realtime y cliente server-side
 tests/
   unit/                         pruebas Vitest de helpers puros y seguridad
   e2e/                          pruebas Playwright de páginas públicas
+docs/ROADMAP.md                 paquetes premium implementados y pendientes
 .github/workflows/ci.yml        lint, typecheck, tests y build en CI
 schema.sql                      esquema, propiedad de eventos, RLS y triggers
 ```
@@ -69,6 +74,13 @@ schema.sql                      esquema, propiedad de eventos, RLS y triggers
 La service role key solo se usa en servidor. Los hashes de PIN/anfitrión y los identificadores seudónimos de dispositivo se guardan en tablas privadas sin políticas de lectura pública. El cliente de navegador y el helper de servidor usan `@supabase/ssr`; `src/proxy.ts` renueva sesiones solo en `/dashboard`, `/login` y `/auth/*` (Next.js 16 denomina `proxy` al punto de entrada que antes se llamaba `middleware`). La búsqueda usa el endpoint del servidor para evitar CORS y no necesita una API key. Cada resultado incluye el `previewUrl` de iTunes para escuchar una vista previa con un solo reproductor activo, y la marca `explicit` derivada de `trackExplicitness`. Como la búsqueda de iTunes suele devolver la versión limpia (`cleaned`) de las canciones explícitas, el servidor consulta `/lookup` para reemplazarla por su versión `explicit` equivalente antes de responder; al elegir una canción, la marca `is_explicit` se guarda con el pedido y el panel del DJ muestra la insignia **E** en la cola y en “Sonando ahora”.
 
 La página `/e/<slug>` se renderiza en servidor con el evento y la cola inicial (sin spinner inicial ni fetch extra al montar) y genera metadata canónica, Open Graph/Twitter e imagen OG dinámica en `/e/<slug]/opengraph-image`. `NEXT_PUBLIC_APP_URL` se usa como `metadataBase` para las URLs absolutas. La API del evento separa siempre la cola activa del historial (los pedidos activos nunca quedan ocultos por el límite de 60) y pagina el historial del anfitrión con un cursor keyset `historyBefore` + `historyBeforeId`, de modo que los pedidos con la misma marca de tiempo no se saltan; el panel muestra “Cargar pedidos anteriores”. Las peticiones de gestión reutilizan la misma consulta del evento y `getAuthenticatedUser` valida con `getUser()` una sola vez.
+
+## Paquete Fiesta Visual y Modo TV
+
+- La canción en estado `playing` muestra un **ecualizador animado** y un efecto **boom** en el panel del DJ (“Sonando ahora” y cola) y en la cola del invitado; con `prefers-reduced-motion` queda un ecualizador estático.
+- Cuando empieza a sonar una canción pedida por el invitado, aparece el aviso **“¡Tu canción está sonando!”** con confeti y se oculta solo o al cerrarlo. El navegador guarda los IDs de pedidos propios por evento en `localStorage` (con respaldo en memoria), de modo que funciona tras recargar y con pedidos pendientes de aprobación.
+- **Modo TV** (`/e/[slug]/tv`) ofrece una pantalla oscura a tamaño completo para proyector o TV: canción actual con ecualizador/boom y marca `E`, próximos 4 pedidos aprobados, QR del evento, contador de invitados, estado de pausa/conexión y botón de pantalla completa. Se abre desde **Modo TV** en el panel del DJ. Escucha Realtime y, si el socket no está conectado, hace polling de respaldo cada 8 s. El Presence excluye las claves `host:` y `tv:` para que el contador de invitados no cuente al DJ ni a las pantallas.
+- El detalle del Paquete Fiesta Visual y el contexto de los paquetes pendientes (**DJ Pro** y **Marca y Comunidad**) están en [`docs/ROADMAP.md`](./docs/ROADMAP.md).
 
 El panel `/dashboard` también carga en servidor el correo, los eventos y el perfil del DJ y los pasa como datos iniciales al componente cliente: al montar no se llama a `/api/events` ni `/api/profile`, desaparece el parpadeo de onboarding/carga y el evento activo solo se restaura desde `sessionStorage`. `/dashboard` y `/login` declaran metadata privada `noindex, nofollow`, `/login` separa la página servidor (metadata) del formulario cliente y `/robots.txt` bloquea `/dashboard`, `/login`, `/auth/` y `/api/`. Los componentes grandes se dividieron en `components/host/*` y `components/guest/*`, con reducers de Realtime puros en `src/lib/realtime.ts` cubiertos por pruebas unitarias. `src/instrumentation.ts` implementa `onRequestError` para registrar errores no controlados como JSON estructurado con método, ruta sin query y contexto de render, sin incluir cabeceras ni tokens.
 

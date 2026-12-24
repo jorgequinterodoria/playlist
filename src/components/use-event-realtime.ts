@@ -4,39 +4,43 @@ import { useEffect, type Dispatch, type SetStateAction } from "react";
 import { getSupabaseBrowserClient, syncRealtimeAuth } from "@/lib/supabase/browser";
 import {
   applyGuestRequestChange,
+  countOnlineGuests,
   mergeEventUpdate,
   type RealtimeChange,
 } from "@/lib/realtime";
 import type { EventRecord, SongRequest } from "@/lib/types";
 
-type UseGuestRealtimeParams = {
+type UseEventRealtimeParams = {
   eventId: string;
   deviceId: string;
+  role?: "guest" | "tv";
   setEvent: Dispatch<SetStateAction<EventRecord>>;
   setRequests: Dispatch<SetStateAction<SongRequest[]>>;
   setConnected: (connected: boolean) => void;
   setOnlineCount: (count: number) => void;
 };
 
-export function useGuestRealtime({
+export function useEventRealtime({
   eventId,
   deviceId,
+  role = "guest",
   setEvent,
   setRequests,
   setConnected,
   setOnlineCount,
-}: UseGuestRealtimeParams) {
+}: UseEventRealtimeParams) {
   useEffect(() => {
-    if (!eventId || !deviceId) return;
+    if (!eventId || (role === "guest" && !deviceId)) return;
     const supabase = getSupabaseBrowserClient();
     let cancelled = false;
     let channel: ReturnType<typeof supabase.channel> | null = null;
+    const presenceKey = role === "tv" ? `tv:${deviceId || "screen"}` : deviceId;
 
     async function subscribe() {
       await syncRealtimeAuth(supabase);
       if (cancelled) return;
       channel = supabase
-        .channel(`event:${eventId}`, { config: { presence: { key: deviceId } } })
+        .channel(`event:${eventId}`, { config: { presence: { key: presenceKey } } })
         .on("postgres_changes", {
           event: "*",
           schema: "public",
@@ -55,12 +59,12 @@ export function useGuestRealtime({
           setEvent((current) => mergeEventUpdate(current, row));
         })
         .on("presence", { event: "sync" }, () => {
-          setOnlineCount(Object.keys(channel?.presenceState() ?? {}).length);
+          setOnlineCount(countOnlineGuests(channel?.presenceState() ?? {}));
         })
         .subscribe((status) => {
           setConnected(status === "SUBSCRIBED");
           if (status === "SUBSCRIBED") {
-            void channel?.track({ online_at: new Date().toISOString() });
+            void channel?.track({ role, online_at: new Date().toISOString() });
           }
         });
     }
@@ -71,5 +75,5 @@ export function useGuestRealtime({
       setConnected(false);
       if (channel) void supabase.removeChannel(channel);
     };
-  }, [eventId, deviceId, setEvent, setRequests, setConnected, setOnlineCount]);
+  }, [eventId, deviceId, role, setEvent, setRequests, setConnected, setOnlineCount]);
 }

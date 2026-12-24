@@ -27,6 +27,15 @@ export function sortedQueue(items: SongRequest[]) {
   });
 }
 
+export function selectNowPlaying(items: SongRequest[]) {
+  return items.find((item) => item.status === "playing") ?? null;
+}
+
+export function selectUpcomingRequests(items: SongRequest[], limit = 5) {
+  if (limit <= 0) return [];
+  return orderGuestRequests(items.filter((item) => item.status === "approved")).slice(0, limit);
+}
+
 export function filterDashboardRequests(
   items: SongRequest[],
   statusFilter: "all" | RequestStatus,

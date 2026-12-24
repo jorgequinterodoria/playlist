@@ -14,6 +14,10 @@ export function isActiveHostStatus(status: RequestStatus) {
   return ACTIVE_HOST_STATUSES.has(status);
 }
 
+export function countOnlineGuests(presenceState: Record<string, unknown>) {
+  return Object.keys(presenceState).filter((key) => !key.startsWith("host:") && !key.startsWith("tv:")).length;
+}
+
 export function mergeEventUpdate(current: EventRecord, row: Partial<EventRecord>): EventRecord {
   const next = { ...current };
   if (typeof row.name === "string") next.name = row.name;

@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { filterDashboardRequests, orderGuestRequests, sortedQueue } from "@/lib/queue";
+import {
+  filterDashboardRequests,
+  orderGuestRequests,
+  selectNowPlaying,
+  selectUpcomingRequests,
+  sortedQueue,
+} from "@/lib/queue";
 import type { SongRequest } from "@/lib/types";
 
 function song(overrides: Partial<SongRequest> & { id: string }): SongRequest {
@@ -62,6 +68,28 @@ describe("sortedQueue", () => {
       "played",
       "rejected",
     ]);
+  });
+});
+
+describe("TV queue selection", () => {
+  const items = [
+    song({ id: "playing", status: "playing", vote_count: 2 }),
+    song({ id: "top", status: "approved", vote_count: 9, created_at: "2026-01-01T00:00:00.000Z" }),
+    song({ id: "second", status: "approved", vote_count: 4, created_at: "2026-01-02T00:00:00.000Z" }),
+    song({ id: "pending", status: "pending", vote_count: 99 }),
+    song({ id: "played", status: "played", vote_count: 50 }),
+    song({ id: "rejected", status: "rejected", vote_count: 60 }),
+  ];
+
+  it("selects the currently playing request", () => {
+    expect(selectNowPlaying(items)?.id).toBe("playing");
+    expect(selectNowPlaying(items.filter((item) => item.status !== "playing"))).toBeNull();
+  });
+
+  it("selects only approved upcoming requests ordered by votes and respects the limit", () => {
+    expect(selectUpcomingRequests(items).map((item) => item.id)).toEqual(["top", "second"]);
+    expect(selectUpcomingRequests(items, 1).map((item) => item.id)).toEqual(["top"]);
+    expect(selectUpcomingRequests(items, 0)).toEqual([]);
   });
 });
 

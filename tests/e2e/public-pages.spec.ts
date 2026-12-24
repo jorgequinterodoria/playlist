@@ -46,4 +46,15 @@ test.describe("páginas públicas", () => {
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Lo que viene" })).toBeVisible();
   });
+
+  test("el modo TV muestra la pantalla de fiesta cuando existe un evento real", async ({ page }) => {
+    const slug = process.env.E2E_EVENT_SLUG;
+    test.skip(!slug, "Configura E2E_EVENT_SLUG para probar un evento público real");
+    await page.goto(`/e/${slug}/tv`);
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Sonando ahora" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "A continuación" })).toBeVisible();
+    await expect(page.getByRole("img", { name: "Código QR para pedir canciones" })).toBeVisible();
+    await expect(page.locator('meta[name="robots"]')).toHaveAttribute("content", "noindex, nofollow");
+  });
 });

@@ -2,9 +2,10 @@
 
 import { useMemo, useState } from "react";
 import {
-  ArrowDownWideNarrow, ArrowUpRight, Check, CheckCheck, Disc3, LoaderCircle, Music2, Play, Search, Trash2, X,
+  ArrowDownWideNarrow, ArrowUpRight, Check, CheckCheck, LoaderCircle, Music2, Play, Search, Trash2, X,
 } from "lucide-react";
 import { ExplicitBadge } from "@/components/explicit-badge";
+import { LiveEqualizer, PlayingBoom } from "@/components/party-visuals";
 import { RequestStatusPill } from "@/components/request-status";
 import { filterDashboardRequests } from "@/lib/queue";
 import type { RequestStatus, SongRequest } from "@/lib/types";
@@ -87,8 +88,15 @@ export function RequestQueue({
         <div className="divide-y divide-line/70">
           {filteredRequests.map((item) => (
             <article key={item.id} className={`flex items-center gap-3 px-4 py-3.5 sm:gap-4 sm:px-5 ${item.status === "playing" ? "bg-violet/[.035]" : ""}`}>
-              <span className={`grid size-10 shrink-0 place-items-center rounded-xl ${item.status === "playing" ? "bg-violet text-white" : item.status === "pending" ? "bg-[#f6e5c4] text-[#916419]" : "bg-cloud text-ink"}`}>
-                {item.status === "playing" ? <Disc3 size={18} /> : <Music2 size={18} />}
+              <span className={`relative grid size-10 shrink-0 place-items-center rounded-xl ${item.status === "playing" ? "bg-violet text-white" : item.status === "pending" ? "bg-[#f6e5c4] text-[#916419]" : "bg-cloud text-ink"}`}>
+                {item.status === "playing" ? (
+                  <>
+                    <PlayingBoom key={item.id} className="rounded-xl" />
+                    <LiveEqualizer className="h-4" barClassName="w-[3px] bg-white" />
+                  </>
+                ) : (
+                  <Music2 size={18} aria-hidden="true" />
+                )}
               </span>
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">

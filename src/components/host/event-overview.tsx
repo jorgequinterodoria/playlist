@@ -1,5 +1,6 @@
-import { Check, Clock3, Disc3, Headphones, Music2, Radio } from "lucide-react";
+import { Check, Clock3, Headphones, Music2, Radio } from "lucide-react";
 import { ExplicitBadge } from "@/components/explicit-badge";
+import { LiveEqualizer, PlayingBoom } from "@/components/party-visuals";
 import type { SongRequest } from "@/lib/types";
 
 type EventOverviewProps = {
@@ -33,7 +34,10 @@ export function EventOverview({ requests, onlineCount, onFinishPlaying }: EventO
       </section>
       {playingRequest && (
         <section className="flex items-center gap-3 rounded-2xl bg-ink px-4 py-3 text-white shadow-card">
-          <span className="grid size-9 place-items-center rounded-xl bg-white/10 text-lime" aria-hidden="true"><Disc3 size={19} className="animate-[spin_8s_linear_infinite]" /></span>
+          <span className="relative grid size-10 shrink-0 place-items-center rounded-xl bg-white/10 text-lime" aria-hidden="true">
+            <PlayingBoom key={playingRequest.id} className="rounded-xl" />
+            <LiveEqualizer className="h-5" barClassName="w-1 bg-lime" />
+          </span>
           <div className="min-w-0 flex-1">
             <p className="text-[9px] uppercase tracking-[.16em] text-white/70">Sonando ahora</p>
             <p className="flex min-w-0 items-center gap-1.5 text-sm font-medium">

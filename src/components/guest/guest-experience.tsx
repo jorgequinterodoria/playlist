@@ -1,16 +1,19 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, X } from "lucide-react";
 import { Brand } from "@/components/brand";
+import { NowPlayingCelebration } from "@/components/guest/now-playing-celebration";
 import { GuestQueue } from "@/components/guest/queue";
 import { RequestPanel, type RequestFormInput, type RequestSubmitResult } from "@/components/guest/request-panel";
-import { useGuestRealtime } from "@/components/guest/use-guest-realtime";
+import { useEventRealtime } from "@/components/use-event-realtime";
 import { createClientId, getDeviceId, rememberVote, useVotedRequestIds } from "@/lib/client/device";
 import { readJson } from "@/lib/client/http";
+import { getMyRequestIds, rememberMyRequest } from "@/lib/client/my-requests";
+import { findNewlyPlayingOwnRequest } from "@/lib/guest-celebration";
 import { orderGuestRequests } from "@/lib/queue";
-import type { EventRecord, SongRequest } from "@/lib/types";
+import type { EventRecord, RequestStatus, SongRequest } from "@/lib/types";
 
 export function GuestExperience({
   slug,
@@ -30,8 +33,12 @@ export function GuestExperience({
   const [notice, setNotice] = useState("");
   const [connected, setConnected] = useState(false);
   const [onlineCount, setOnlineCount] = useState(0);
+  const [celebration, setCelebration] = useState<SongRequest | null>(null);
+  const myRequestIdsRef = useRef<Set<string>>(new Set());
+  const previousStatusesRef = useRef<Map<string, RequestStatus> | null>(null);
+  const celebratedIdsRef = useRef<Set<string>>(new Set());
 
-  useGuestRealtime({
+  useEventRealtime({
     eventId: event.id,
     deviceId,
     setEvent,
@@ -39,6 +46,32 @@ export function GuestExperience({
     setConnected,
     setOnlineCount,
   });
+
+  useEffect(() => {
+    myRequestIdsRef.current = getMyRequestIds(event.id);
+  }, [event.id]);
+
+  useEffect(() => {
+    const previousStatuses = previousStatusesRef.current;
+    const nextStatuses = new Map(requests.map((item) => [item.id, item.status] as const));
+    previousStatusesRef.current = nextStatuses;
+    if (!previousStatuses) return;
+    const playingOwnRequest = findNewlyPlayingOwnRequest(
+      requests,
+      previousStatuses,
+      myRequestIdsRef.current,
+      celebratedIdsRef.current,
+    );
+    if (!playingOwnRequest) return;
+    celebratedIdsRef.current.add(playingOwnRequest.id);
+    setCelebration(playingOwnRequest);
+  }, [requests]);
+
+  useEffect(() => {
+    if (!celebration) return;
+    const timer = window.setTimeout(() => setCelebration(null), 7000);
+    return () => window.clearTimeout(timer);
+  }, [celebration]);
 
   const orderedRequests = useMemo(() => orderGuestRequests(requests), [requests]);
   const activeRequests = orderedRequests.filter(
@@ -79,6 +112,7 @@ export function GuestExperience({
       const payload = await readJson<{ request?: SongRequest }>(response, "No se pudo enviar el pedido.");
       if (!response.ok || !payload.request) throw new Error(payload.error ?? "No se pudo enviar el pedido.");
       const createdRequest = payload.request;
+      myRequestIdsRef.current = rememberMyRequest(event.id, createdRequest.id);
       setRequests((current) => {
         const withoutTemporary = current.filter((item) => item.id !== temporaryId);
         if (createdRequest.status === "pending") return withoutTemporary;
@@ -120,6 +154,9 @@ export function GuestExperience({
 
   return (
     <main className="min-h-screen bg-cloud pb-10">
+      {celebration && (
+        <NowPlayingCelebration request={celebration} onDismiss={() => setCelebration(null)} />
+      )}
       <header className="sticky top-0 z-30 border-b border-line/70 bg-cloud/90 px-4 py-3 backdrop-blur-xl">
         <div className="mx-auto flex max-w-2xl items-center justify-between">
           <Link href="/" aria-label="Volver al inicio" className="grid size-9 place-items-center rounded-xl text-muted hover:bg-white"><ArrowLeft size={18} aria-hidden="true" /></Link>

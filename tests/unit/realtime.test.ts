@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   applyGuestRequestChange,
   applyHostRequestChange,
+  countOnlineGuests,
   mergeEventUpdate,
   reconcilePolledRequests,
 } from "@/lib/realtime";
@@ -126,6 +127,20 @@ describe("applyGuestRequestChange", () => {
 
     const deleted = applyGuestRequestChange(approved, { eventType: "DELETE", old: { id: "approved-1" } });
     expect(deleted).toEqual([]);
+  });
+});
+
+describe("countOnlineGuests", () => {
+  it("counts guest presence keys and ignores host and TV screens", () => {
+    expect(
+      countOnlineGuests({
+        "guest-a": [],
+        "guest-b": [],
+        "host:device-1": [],
+        "tv:device-2": [],
+      }),
+    ).toBe(2);
+    expect(countOnlineGuests({ "host:one": [], "tv:two": [] })).toBe(0);
   });
 });
 

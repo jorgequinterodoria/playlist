@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowUpRight, LoaderCircle, Pause, Play, Sparkles, X } from "lucide-react";
+import { ArrowUpRight, LoaderCircle, Pause, Play, Sparkles, Tv, X } from "lucide-react";
 import { Brand } from "@/components/brand";
 import { DjProfileEditor } from "@/components/dj-profile-editor";
 import { QrCard } from "@/components/qr-card";
@@ -17,6 +17,7 @@ import { readJson } from "@/lib/client/http";
 import type { EventSettingsForm } from "@/lib/event-form";
 import {
   applyHostRequestChange,
+  countOnlineGuests,
   mergeEventUpdate,
   reconcilePolledRequests,
   type RealtimeChange,
@@ -206,7 +207,7 @@ export function Dashboard({ userEmail, initialEvents, initialProfile }: Dashboar
           }
         })
         .on("presence", { event: "sync" }, () => {
-          setOnlineCount(Math.max(0, Object.keys(channel?.presenceState() ?? {}).length - 1));
+          setOnlineCount(countOnlineGuests(channel?.presenceState() ?? {}));
         })
         .subscribe((status) => {
           setConnected(status === "SUBSCRIBED");
@@ -519,6 +520,9 @@ export function Dashboard({ userEmail, initialEvents, initialProfile }: Dashboar
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
+            <a href={`/e/${event.slug}/tv`} target="_blank" rel="noreferrer" className="button-subtle">
+              <Tv size={15} aria-hidden="true" /> Modo TV
+            </a>
             <button type="button" onClick={() => void togglePause()} className={`button-subtle ${event.is_paused ? "border-[#ead5aa] bg-[#fff8e9] text-[#835d23]" : ""}`}>
               {event.is_paused ? <Play size={15} /> : <Pause size={15} />}{event.is_paused ? "Reanudar pedidos" : "Pausar pedidos"}
             </button>

@@ -1,6 +1,7 @@
 "use client";
 
-import { ArrowUp, Check, Headphones, Music2 } from "lucide-react";
+import { ArrowUp, Check, Music2 } from "lucide-react";
+import { LiveEqualizer, PlayingBoom } from "@/components/party-visuals";
 import { RequestStatusPill } from "@/components/request-status";
 import type { SongRequest } from "@/lib/types";
 
@@ -34,8 +35,15 @@ export function GuestQueue({ orderedRequests, activeCount, votedIds, votingId, o
             const isVoted = votedIds.has(item.id);
             return (
               <article key={item.id} className={`flex items-center gap-3 rounded-2xl border bg-white p-3 shadow-sm sm:gap-4 sm:p-4 ${item.status === "playing" ? "border-violet/30 ring-1 ring-violet/10" : "border-line/80"}`}>
-                <span className={`grid size-10 shrink-0 place-items-center rounded-xl text-xs font-semibold ${item.status === "playing" ? "bg-violet text-white" : index % 3 === 0 ? "bg-[#f5dfc2]" : index % 3 === 1 ? "bg-[#dcd9ff]" : "bg-[#e2edc8]"}`}>
-                  {item.status === "playing" ? <Headphones size={17} aria-hidden="true" /> : String(index + 1).padStart(2, "0")}
+                <span className={`relative grid size-10 shrink-0 place-items-center rounded-xl text-xs font-semibold ${item.status === "playing" ? "bg-violet text-white" : index % 3 === 0 ? "bg-[#f5dfc2]" : index % 3 === 1 ? "bg-[#dcd9ff]" : "bg-[#e2edc8]"}`}>
+                  {item.status === "playing" ? (
+                    <>
+                      <PlayingBoom key={item.id} className="rounded-xl" />
+                      <LiveEqualizer className="h-4" barClassName="w-[3px] bg-white" />
+                    </>
+                  ) : (
+                    String(index + 1).padStart(2, "0")
+                  )}
                 </span>
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
