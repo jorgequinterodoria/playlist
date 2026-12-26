@@ -1,11 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowLeft, Copy, LockKeyhole, X } from "lucide-react";
+import { ArrowLeft, Copy, LockKeyhole, ShieldCheck, X } from "lucide-react";
 import { Brand } from "@/components/brand";
 
 type DashboardHeaderProps = {
   userEmail: string;
+  isSuperAdmin?: boolean;
   connected: boolean;
   onCopyGuestLink: () => void;
   onSignOutHost: () => void;
@@ -14,6 +15,7 @@ type DashboardHeaderProps = {
 
 export function DashboardHeader({
   userEmail,
+  isSuperAdmin = false,
   connected,
   onCopyGuestLink,
   onSignOutHost,
@@ -32,6 +34,11 @@ export function DashboardHeader({
           <span className="flex items-center gap-1.5 rounded-full bg-lime/30 px-2.5 py-1.5 text-[10px] font-medium text-ink sm:px-3 sm:text-xs">
             <span className={`live-dot ${connected ? "" : "opacity-40"}`} /> {connected ? "En vivo" : "Conectando"}
           </span>
+          {isSuperAdmin && (
+            <Link href="/admin" className="button-subtle px-2.5 sm:px-4" title="Abrir panel de superadmin" aria-label="Abrir panel de superadmin">
+              <ShieldCheck size={14} aria-hidden="true" /><span className="hidden sm:inline">Superadmin</span>
+            </Link>
+          )}
           <button type="button" onClick={onCopyGuestLink} className="button-subtle hidden sm:flex"><Copy size={15} /> Copiar enlace</button>
           <button type="button" onClick={onSignOutHost} className="button-quiet px-2.5 text-xs" title="Volver a mis eventos" aria-label="Volver a mis eventos">
             <ArrowLeft size={15} aria-hidden="true" /><span className="hidden sm:inline" aria-hidden="true">Mis eventos</span>

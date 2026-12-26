@@ -35,6 +35,12 @@ test.describe("páginas públicas", () => {
     await expect(page.getByRole("button", { name: "Registro cerrado" })).toBeDisabled();
   });
 
+  test("el panel de superadmin exige una sesión iniciada", async ({ page }) => {
+    await page.goto("/admin");
+    await expect(page).toHaveURL(/\/login$/);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Bienvenido de vuelta");
+  });
+
   test("las respuestas incluyen cabeceras de seguridad y robots.txt bloquea rutas privadas", async ({ request }) => {
     const pageResponse = await request.get("/");
     expect(pageResponse.ok()).toBe(true);
@@ -49,6 +55,7 @@ test.describe("páginas públicas", () => {
     expect(robots.ok()).toBe(true);
     const body = await robots.text();
     expect(body).toContain("Disallow: /dashboard");
+    expect(body).toContain("Disallow: /admin");
     expect(body).toContain("Disallow: /login");
     expect(body).toContain("Disallow: /api/");
   });

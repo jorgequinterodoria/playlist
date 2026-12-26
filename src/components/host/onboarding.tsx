@@ -20,6 +20,7 @@ export type CreateEventInput = {
 
 type OnboardingProps = {
   userEmail: string;
+  isSuperAdmin?: boolean;
   events: EventRecord[];
   profile: DjProfile;
   screen: OnboardingScreen;
@@ -44,6 +45,7 @@ const TABS: Array<{ screen: OnboardingScreen; label: string }> = [
 
 export function Onboarding({
   userEmail,
+  isSuperAdmin = false,
   events,
   profile,
   screen,
@@ -65,6 +67,11 @@ export function Onboarding({
           <Link href="/"><Brand /></Link>
           <div className="flex items-center gap-2">
             <span className="hidden text-xs text-muted sm:inline">{userEmail}</span>
+            {isSuperAdmin && (
+              <Link href="/admin" className="button-subtle px-2.5 sm:px-4" title="Abrir panel de superadmin" aria-label="Abrir panel de superadmin">
+                <ShieldCheck size={14} aria-hidden="true" /><span className="hidden sm:inline">Superadmin</span>
+              </Link>
+            )}
             <button type="button" onClick={onSignOutAccount} className="button-quiet"><LockKeyhole size={15} aria-hidden="true" /> Cerrar sesión</button>
           </div>
         </nav>

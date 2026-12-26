@@ -7,5 +7,5 @@ export async function proxy(request: NextRequest) {
 
 export const config = {
   // Only routes that read the Supabase session need cookie refresh.
-  matcher: ["/dashboard/:path*", "/login", "/auth/:path*"],
+  matcher: ["/dashboard/:path*", "/admin/:path*", "/login", "/auth/:path*"],
 };

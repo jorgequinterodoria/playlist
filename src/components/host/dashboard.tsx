@@ -28,6 +28,7 @@ import type { DjProfile, EventRecord, EventResponse, RequestStatus, SongRequest 
 type DashboardPayload = EventResponse & { hostKey?: string; error?: string };
 type DashboardProps = {
   userEmail: string;
+  isSuperAdmin?: boolean;
   initialEvents: EventRecord[];
   initialProfile: DjProfile;
 };
@@ -35,7 +36,7 @@ type DashboardProps = {
 const HOST_SLUG_KEY = "requestlive-host-slug";
 const HOST_TOKEN_KEY = "requestlive-host-key";
 
-export function Dashboard({ userEmail, initialEvents, initialProfile }: DashboardProps) {
+export function Dashboard({ userEmail, isSuperAdmin = false, initialEvents, initialProfile }: DashboardProps) {
   const router = useRouter();
   const [event, setEvent] = useState<EventRecord | null>(null);
   const [myEvents, setMyEvents] = useState<EventRecord[]>(initialEvents);
@@ -478,6 +479,7 @@ export function Dashboard({ userEmail, initialEvents, initialProfile }: Dashboar
     return (
       <Onboarding
         userEmail={userEmail}
+        isSuperAdmin={isSuperAdmin}
         events={myEvents}
         profile={profile}
         screen={screen}
@@ -499,6 +501,7 @@ export function Dashboard({ userEmail, initialEvents, initialProfile }: Dashboar
     <main className="min-h-screen bg-cloud">
       <DashboardHeader
         userEmail={userEmail}
+        isSuperAdmin={isSuperAdmin}
         connected={connected}
         onCopyGuestLink={() => void copyGuestLink()}
         onSignOutHost={signOut}

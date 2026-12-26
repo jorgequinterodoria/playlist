@@ -19,7 +19,7 @@ Aplicación para pedir canciones durante eventos: Next.js App Router, TypeScript
 7. Crea eventos después de iniciar sesión. Se guardarán vinculados a tu usuario y aparecerán en **Mis eventos** al volver a entrar. La llave privada de anfitrión sigue disponible como acceso alternativo para eventos antiguos o recuperación.
 8. En **Perfil**, guarda tu nombre artístico y tus enlaces de Instagram/Facebook. En cada evento, **Afiche PNG** descarga la plantilla con el QR del evento y solo los datos de perfil que hayas completado; **QR SVG** descarga el código sin el afiche.
 
-Si ya tenías una base de datos configurada, vuelve a ejecutar `schema.sql` para crear la tabla de perfiles del DJ, la tabla `rate_limits` del limitador compartido, la columna `song_requests.is_explicit`, la función transaccional `create_event`, la función actualizada `submit_song_request`, las funciones de rate limit, el trigger atómico de votos (`vote_count + 1` / `- 1`), los índices parciales de cola activa e historial y las políticas RLS actualizadas (los invitados solo leen pedidos aprobados/sonando/reproducidos y el propietario lee todos los de sus eventos). El script es idempotente, endurece las funciones con `search_path` fijo y revoca su ejecución pública cuando son triggers. Las políticas RLS usan las funciones `security definer` `is_event_public` / `is_event_owner` para comprobar visibilidad y propiedad sin necesitar privilegios SELECT sobre columnas privadas como `events.owner_id`; sin esta actualización, Realtime y REST devuelven `permission denied for table events` a usuarios autenticados y los pedidos no pueden guardar la marca de contenido explícito.
+Si ya tenías una base de datos configurada, vuelve a ejecutar `schema.sql` para crear la tabla de perfiles del DJ, la tabla `rate_limits` del limitador compartido, la tabla `activity_log` y sus triggers de auditoría, la columna `song_requests.is_explicit`, el trigger `enforce_signup_limit`, la función transaccional `create_event`, la función actualizada `submit_song_request`, las funciones de rate limit, el trigger atómico de votos (`vote_count + 1` / `- 1`), los índices parciales de cola activa e historial y las políticas RLS actualizadas (los invitados solo leen pedidos aprobados/sonando/reproducidos y el propietario lee todos los de sus eventos). El script es idempotente, endurece las funciones con `search_path` fijo y revoca su ejecución pública cuando son triggers. Las políticas RLS usan las funciones `security definer` `is_event_public` / `is_event_owner` para comprobar visibilidad y propiedad sin necesitar privilegios SELECT sobre columnas privadas como `events.owner_id`; sin esta actualización, Realtime y REST devuelven `permission denied for table events` a usuarios autenticados y los pedidos no pueden guardar la marca de contenido explícito.
 
 ## Realtime de Supabase
 
@@ -40,10 +40,12 @@ public/
   request-poster-template.png   plantilla para descargar el afiche con QR
 src/
   app/
+    api/auth/capacity/          cupos disponibles de la beta de registro
     api/events/                 creación y lectura del evento
     api/profile/                lectura y actualización del perfil del DJ
     api/events/[slug]/          lectura pública, cola, votos y gestión
     api/search/                 proxy de iTunes Search
+    admin/                      panel de superadmin (solo SUPERADMIN_EMAILS)
     dashboard/                  panel autenticado del anfitrión/DJ
     login/                      registro e inicio de sesión por email y contraseña
     auth/callback/              callback de verificación de Supabase Auth
@@ -52,6 +54,7 @@ src/
     error.tsx, not-found.tsx    boundaries y páginas de error
     robots.ts                   bloquea rutas privadas para buscadores
   components/
+    admin/                      panel de superadmin: usuarios, eventos, listas y actividad
     host/                       panel del anfitrión, cola, ajustes y onboarding
     guest/                      experiencia del invitado, formulario, cola y Realtime
     tv/                         pantalla y tablero del Modo TV
@@ -67,11 +70,12 @@ tests/
   unit/                         pruebas Vitest de helpers puros y seguridad
   e2e/                          pruebas Playwright de páginas públicas
 docs/ROADMAP.md                 paquetes premium implementados y pendientes
+docs/MIGRACION_SUPABASE_VPS.md  guía para migrar a un Supabase self-hosted en VPS
 .github/workflows/ci.yml        lint, typecheck, tests y build en CI
 schema.sql                      esquema, propiedad de eventos, RLS y triggers
 ```
 
-La service role key solo se usa en servidor. Los hashes de PIN/anfitrión y los identificadores seudónimos de dispositivo se guardan en tablas privadas sin políticas de lectura pública. El cliente de navegador y el helper de servidor usan `@supabase/ssr`; `src/proxy.ts` renueva sesiones solo en `/dashboard`, `/login` y `/auth/*` (Next.js 16 denomina `proxy` al punto de entrada que antes se llamaba `middleware`). La búsqueda usa el endpoint del servidor para evitar CORS y no necesita una API key. Cada resultado incluye el `previewUrl` de iTunes para escuchar una vista previa con un solo reproductor activo, y la marca `explicit` derivada de `trackExplicitness`. Como la búsqueda de iTunes suele devolver la versión limpia (`cleaned`) de las canciones explícitas, el servidor consulta `/lookup` para reemplazarla por su versión `explicit` equivalente antes de responder; al elegir una canción, la marca `is_explicit` se guarda con el pedido y el panel del DJ muestra la insignia **E** en la cola y en “Sonando ahora”.
+La service role key solo se usa en servidor. Los hashes de PIN/anfitrión y los identificadores seudónimos de dispositivo se guardan en tablas privadas sin políticas de lectura pública. El cliente de navegador y el helper de servidor usan `@supabase/ssr`; `src/proxy.ts` renueva sesiones solo en `/dashboard`, `/admin`, `/login` y `/auth/*` (Next.js 16 denomina `proxy` al punto de entrada que antes se llamaba `middleware`). La búsqueda usa el endpoint del servidor para evitar CORS y no necesita una API key. Cada resultado incluye el `previewUrl` de iTunes para escuchar una vista previa con un solo reproductor activo, y la marca `explicit` derivada de `trackExplicitness`. Como la búsqueda de iTunes suele devolver la versión limpia (`cleaned`) de las canciones explícitas, el servidor consulta `/lookup` para reemplazarla por su versión `explicit` equivalente antes de responder; al elegir una canción, la marca `is_explicit` se guarda con el pedido y el panel del DJ muestra la insignia **E** en la cola y en “Sonando ahora”.
 
 La página `/e/<slug>` se renderiza en servidor con el evento y la cola inicial (sin spinner inicial ni fetch extra al montar) y genera metadata canónica, Open Graph/Twitter e imagen OG dinámica en `/e/<slug]/opengraph-image`. `NEXT_PUBLIC_APP_URL` se usa como `metadataBase` para las URLs absolutas. La API del evento separa siempre la cola activa del historial (los pedidos activos nunca quedan ocultos por el límite de 60) y pagina el historial del anfitrión con un cursor keyset `historyBefore` + `historyBeforeId`, de modo que los pedidos con la misma marca de tiempo no se saltan; el panel muestra “Cargar pedidos anteriores”. Las peticiones de gestión reutilizan la misma consulta del evento y `getAuthenticatedUser` valida con `getUser()` una sola vez.
 
@@ -91,7 +95,17 @@ El registro está limitado por defecto a **20 DJs adicionales** además de la cu
 - `schema.sql` incluye el trigger `enforce_signup_limit` sobre `auth.users`, que rechaza inserciones cuando ya existen 21 cuentas. Es el candado definitivo ante registros simultáneos o llamadas directas a la API de Supabase. Si cambias `SIGNUP_EXTRA_USERS`, actualiza también el `21` del trigger y vuelve a ejecutar `schema.sql` (o al menos el bloque del trigger) en Supabase.
 - Las cuentas sin confirmar también ocupan cupo; si necesitas liberar un lugar, elimina el usuario desde **Authentication → Users** en Supabase.
 
-El panel `/dashboard` también carga en servidor el correo, los eventos y el perfil del DJ y los pasa como datos iniciales al componente cliente: al montar no se llama a `/api/events` ni `/api/profile`, desaparece el parpadeo de onboarding/carga y el evento activo solo se restaura desde `sessionStorage`. `/dashboard` y `/login` declaran metadata privada `noindex, nofollow`, `/login` separa la página servidor (metadata) del formulario cliente y `/robots.txt` bloquea `/dashboard`, `/login`, `/auth/` y `/api/`. Los componentes grandes se dividieron en `components/host/*` y `components/guest/*`, con reducers de Realtime puros en `src/lib/realtime.ts` cubiertos por pruebas unitarias. `src/instrumentation.ts` implementa `onRequestError` para registrar errores no controlados como JSON estructurado con método, ruta sin query y contexto de render, sin incluir cabeceras ni tokens.
+## Panel de superadmin
+
+El panel `/admin` muestra una vista completa de la aplicación y solo es accesible para las cuentas indicadas en `SUPERADMIN_EMAILS` (por defecto `jquintedori@gmail.com`). La autorización se valida en servidor con `getAuthenticatedUser()` + `isSuperAdminEmail()`: si no hay sesión redirige a `/login` y si la cuenta no es superadmin redirige a `/dashboard`. El enlace **Superadmin** aparece en la cabecera del panel del DJ solo para esas cuentas.
+
+- **Usuarios**: todas las cuentas de Supabase Auth con correo, alta, último acceso, verificación de correo, proveedor, perfil de DJ, eventos, pedidos y votos acumulados.
+- **Eventos y listas**: todos los eventos con su dueño, ajustes (pausa, aprobación manual, visibilidad, PIN), fechas, contadores por estado y la lista completa de canciones pedidas (título, artista, quién pidió, dedicatoria, contenido explícito, votos y fechas).
+- **Actividad**: cronología de acciones registrada por triggers de Postgres en `public.activity_log`: registros, confirmaciones de correo, inicios de sesión, cambios de perfil, creación/edición/pausa/eliminación de eventos, pedidos nuevos, cambios de estado, ediciones/eliminaciones de pedidos y votos. Los triggers se ejecutan con `security definer` y la tabla solo es legible por `service_role`; nunca se muestran hashes de PIN/llave de anfitrión, hashes de dispositivos/votantes ni tokens.
+- Para activar el historial de actividad debes volver a ejecutar `schema.sql` en Supabase. Sin esa actualización el panel funciona igual, pero muestra un aviso indicando que la actividad aún no está activa. Las acciones previas a la actualización no se registran retroactivamente; los usuarios, eventos y listas existentes sí aparecen de inmediato.
+- `/admin` está bloqueado en `robots.txt`, es `noindex, nofollow` y `src/proxy.ts` renueva la sesión también en esa ruta.
+
+El panel `/dashboard` también carga en servidor el correo, los eventos y el perfil del DJ y los pasa como datos iniciales al componente cliente: al montar no se llama a `/api/events` ni `/api/profile`, desaparece el parpadeo de onboarding/carga y el evento activo solo se restaura desde `sessionStorage`. `/dashboard` y `/login` declaran metadata privada `noindex, nofollow`, `/login` separa la página servidor (metadata) del formulario cliente y `/robots.txt` bloquea `/dashboard`, `/admin`, `/login`, `/auth/` y `/api/`. Los componentes grandes se dividieron en `components/host/*` y `components/guest/*`, con reducers de Realtime puros en `src/lib/realtime.ts` cubiertos por pruebas unitarias. `src/instrumentation.ts` implementa `onRequestError` para registrar errores no controlados como JSON estructurado con método, ruta sin query y contexto de render, sin incluir cabeceras ni tokens.
 
 Los errores de servidor se registran como JSON estructurado (`scope`, `message`, `error`, `timestamp` y campos seguros como `slug` o `requestId`) mediante `src/lib/server/logger.ts`, sin incluir tokens, PINs ni cuerpos de petición. Las rutas cliente leen respuestas con un helper que evita mostrar errores técnicos en inglés cuando un proxy devuelve HTML. Hay `error.tsx`, `global-error.tsx`, `not-found.tsx` y `loading.tsx`, además de foco visible, contraste mejorado, etiquetas ARIA en botones de icono, regiones `aria-live` y respeto por `prefers-reduced-motion`.
 
@@ -106,6 +120,8 @@ El límite de intentos de PIN es independiente por IP y dispositivo. Para produc
 3. Ejecuta `npm run build` localmente o deja que Vercel construya y despliegue.
 4. En Supabase, comprueba que la tabla `song_requests` está en la publicación Realtime y que RLS sigue activado.
 5. Comparte el QR PNG/SVG generado en el panel o imprime el enlace `/e/<slug>`.
+
+Para migrar la app a un Supabase propio en un VPS (esquema, datos, Auth, variables de entorno y verificación), consulta [`docs/MIGRACION_SUPABASE_VPS.md`](./docs/MIGRACION_SUPABASE_VPS.md).
 
 Para Netlify, [`netlify.toml`](./netlify.toml) excluye del secrets scan solo `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` y `NEXT_PUBLIC_TURNSTILE_SITE_KEY`, porque son públicas y se incluyen intencionalmente en el cliente. `SUPABASE_SERVICE_ROLE_KEY` y `APP_SECRET` siguen bajo escaneo y no deben añadirse a la lista de exclusión.
 

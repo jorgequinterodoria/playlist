@@ -5,6 +5,7 @@ import { io } from "next/cache";
 import { redirect } from "next/navigation";
 import { Dashboard } from "@/components/host/dashboard";
 import { Brand } from "@/components/brand";
+import { isSuperAdminEmail } from "@/lib/admin";
 import { getAuthenticatedUser } from "@/lib/server/event-access";
 import { loadDashboardData } from "@/lib/server/dashboard-data";
 import { logServerError } from "@/lib/server/logger";
@@ -38,6 +39,7 @@ async function AuthenticatedDashboard() {
   return (
     <Dashboard
       userEmail={user.email ?? ""}
+      isSuperAdmin={isSuperAdminEmail(user.email)}
       initialEvents={data.events}
       initialProfile={data.profile}
     />
